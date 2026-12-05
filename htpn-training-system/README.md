@@ -23,13 +23,18 @@ with dual consent, pseudonymous participant codes, audit log, lock-protected wri
 | `Auth.gs` | Role resolution and role maintenance | ~155 |
 | `Participants.gs` | Registration, consent, profile, participant codes | ~280 |
 | `Admin.gs` | Roles, participant list, audit viewer, system status, data quality | ~145 |
-| `Index.html` | The single page the browser loads | 49 |
-| `Styles.html` | The look. Mobile-first CSS | ~170 |
-| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~830 |
-| `docs/STAGE1_TEST_CHECKLIST.md` | The test run with five dummy users | — |
+| `Sessions.gs` | Classes, the rotating check-in code, attendance, the class list export | ~750 |
+| `Index.html` | The single page the browser loads | 50 |
+| `Styles.html` | The look. Mobile-first CSS | ~210 |
+| `QrJs.html` | A QR code encoder written from scratch, so no token leaves the hospital | ~590 |
+| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~1370 |
+| `docs/STAGE1_TEST_CHECKLIST.md` | Stage 1 test run with five dummy users | — |
+| `docs/STAGE2_TEST_CHECKLIST.md` | Stage 2 test run with five dummy users | — |
 
 Read the files in this order if you are new: `Code.gs`, `Core.gs`, `Setup.gs`, `Auth.gs`,
-`Participants.gs`, `Admin.gs`, then the three HTML files.
+`Participants.gs`, `Admin.gs`, `Sessions.gs`, then the HTML files. `QrJs.html` is the one
+file you can safely ignore: it is a self-contained implementation of the QR standard and
+contains nothing specific to this programme.
 
 ---
 
@@ -63,8 +68,10 @@ Do these once. It takes about fifteen minutes.
    | Script | `Auth` | `Auth.gs` |
    | Script | `Participants` | `Participants.gs` |
    | Script | `Admin` | `Admin.gs` |
+   | Script | `Sessions` | `Sessions.gs` |
    | HTML | `Index` | `Index.html` — replace all the sample content |
    | HTML | `Styles` | `Styles.html` |
+   | HTML | `QrJs` | `QrJs.html` |
    | HTML | `ClientJs` | `ClientJs.html` |
    | (manifest) | `appsscript.json` | `appsscript.json` — replace all of it |
 
@@ -84,7 +91,7 @@ Do these once. It takes about fifteen minutes.
 
 13. In the editor: **Deploy → New deployment → Select type (gear) → Web app**.
 14. Fill in:
-    - **Description:** `Stage 1`
+    - **Description:** `Stage 2`
     - **Execute as:** `Me (your.name@moh.gov.my)`
     - **Who has access:** `Anyone within Ministry of Health Malaysia`
 15. Click **Deploy**, then copy the **Web app URL**. That is the link staff use.
@@ -104,6 +111,25 @@ Do these once. It takes about fifteen minutes.
 
 > **Re-deploying after a later stage:** *Deploy → Manage deployments → pencil icon →
 > Version: New version → Deploy*. Keep the same deployment so the URL never changes.
+
+### 2.6 Upgrading a system that is already running Stage 1
+
+If Stage 1 is already deployed and holds real registrations, do **not** start again. The
+upgrade is non-destructive: it only ever adds columns to the right-hand end of a table,
+and adds rows to `Labels`, `Lists` and `Config` that are not already there.
+
+1. In the Apps Script editor, open each existing file and replace its contents with the
+   Stage 2 version. Then add the two new files: `Sessions` (Script) and `QrJs` (HTML).
+2. Save.
+3. In the Sheet: **HIO Admin → 1. Create or repair sheets**. It reports what it changed.
+   Nothing already in the Sheet is moved, overwritten or deleted.
+4. **Deploy → Manage deployments → pencil → Version: New version → Deploy.** Same
+   deployment, same URL.
+5. Work through `docs/STAGE2_TEST_CHECKLIST.md`, starting at section A, which checks
+   that the upgrade disturbed nothing.
+
+> Facilitators need a row in `Roles` with `role` = `Facilitator` and `active` = `Yes`
+> before the **Kelas / Classes** tab appears for them.
 
 ---
 
@@ -154,6 +180,91 @@ This is what lets Stages 2–6 add columns to a live system.
 
 ---
 
+## 3A. How check-in works (Stage 2)
+
+### The problem
+
+A static QR code printed on a poster, or shown once on a slide, can be photographed and
+sent to a colleague who is not in the room. Attendance then measures who has WhatsApp,
+not who attended. Since attendance is the denominator for the 85% target and a variable
+in the research analysis, that is not a cosmetic problem.
+
+### The scheme
+
+Every class is given a long random secret when it is created. The secret is stored once,
+in `Sessions!checkin_token`, and **never leaves the server**.
+
+The current six-digit code is *derived* from that secret and from the clock:
+
+```
+code = HMAC-SHA256(secret, session_id + "|" + floor(now / 60 seconds))
+       truncated to six digits
+```
+
+This is the same construction as the authenticator app used for two-factor sign-in. It
+has three useful properties:
+
+1. **Nothing is written when the code changes.** The code rotates every minute without a
+   single write to the Sheet, so thirty people checking in at once are never queuing
+   behind a token-refresh write.
+2. **The server can recompute any minute's code**, so it can check a code without having
+   stored it.
+3. **Each class has a different code** at the same moment, because the session ID is part
+   of the input.
+
+A code is accepted for the minute it belongs to **and the minute before** — about two
+minutes in all. That tolerance covers phones whose clocks are a little out and people who
+start typing just as the code turns over. It is a deliberate trade-off, and it is the one
+number to change (`checkin_token_seconds` in `Config`) if you want the window tighter.
+
+### What this does and does not stop
+
+It stops a code being **shared later** — the photograph taken at 09:05 is useless at
+09:08. It does **not** stop a colleague in the room reading the code aloud to someone down
+the corridor within the same minute. No QR scheme can stop that; only a person at the door
+can. The system is honest about this rather than implying a guarantee it cannot give.
+
+### The QR code
+
+The QR code on the facilitator's screen is the web app's own URL with the class and the
+current code attached:
+
+```
+.../exec?p=checkin&s=HTPN-S-00001&c=940202
+```
+
+A participant who scans it is checked in without typing. One who has never registered is
+sent to the registration form first and checked in automatically the moment they finish.
+
+The QR image is drawn in the browser by `QrJs.html`, a full implementation of the QR
+standard (ISO/IEC 18004) written for this project. That is a lot of code for a square of
+dots, and the reason is the first hard constraint: no external services. Every other way
+of producing a QR code — Google's chart API, a CDN library, an online generator — would
+send the live check-in token to a computer outside the hospital. This way nothing leaves
+the browser.
+
+### What the two token columns hold
+
+The specification named two columns, `checkin_token` and `token_expires`. Because the code
+is derived rather than stored, they are used slightly differently:
+
+| Column | Holds | Edit it? |
+|---|---|---|
+| `checkin_token` | The class's long-lived secret seed | **Never.** Changing it invalidates every code for that class at once. |
+| `token_expires` | The time check-in closes for that class | Only through the web app. |
+
+### Manual check-in
+
+A flat battery, a phone left in the ward, a member of staff who does not have a smartphone
+— all are ordinary. The facilitator can check anyone in by participant code, at any time,
+with no window and no code. Those rows are marked `method = manual` so analysis can
+distinguish them, and the facilitator's name is recorded against them.
+
+Removing a check-in writes the **whole removed row** into `AuditLog` first. A deletion in
+this system is never silent.
+
+---
+
 ## 4. Deliberate departures from the specification
 
 Each one is additive — nothing specified was removed, and the specified column order is
@@ -172,6 +283,9 @@ preserved by appending new columns at the end of each table.
 | `FollowUp` | `followup_id` | The only table specified without a primary key; duplicates could not otherwise be identified. |
 | `Outputs`, `StaffDenominator` | `created_at` / `updated_by` / `uploaded_by` / `uploaded_at` | Provenance for the monthly HR upload and for impact figures. |
 | New sheet | `Lists` | So cadres, departments and every other dropdown can be edited without code changes, exactly as `Labels` allows for wording. |
+| `Sessions` | `checkin_token` reinterpreted | Stores the class's secret seed rather than the current code, so the code can rotate every minute without a write. See section 3A. |
+| `Sessions` | `token_expires` reinterpreted | Stores the time check-in closes, which is what the column is actually used for. |
+| `Attendance` | `method` values `qr` / `manual` | Analysis must be able to separate scanned attendance from attendance a facilitator entered by hand. |
 
 `grade` is stored as free text rather than a dropdown: MOH grade codes vary by scheme and
 change over time, and an incomplete seeded list would force staff into a wrong value.
@@ -183,8 +297,8 @@ change over time, and an incomplete seeded list would force staff into a wrong v
 | Stage | Contents | State |
 |---|---|---|
 | 1 | Sheet setup, Roles, registration with consent, AuditLog, LockService | **Delivered** |
-| 2 | Sessions, rotating QR check-in, facilitator view | Next |
-| 3 | Item bank, pre/post tests with timing rules, automatic scoring | |
+| 2 | Sessions, rotating QR check-in, facilitator view | **Delivered** |
+| 3 | Item bank, pre/post tests with timing rules, automatic scoring | Next |
 | 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up emails | |
 | 5 | Admin dashboard and data quality panel | |
 | 6 | Management and research exports, auto-generated data dictionary | |
@@ -214,9 +328,14 @@ appear, wait a minute or press **Refresh lists and validation**.
 
 ## 7. Verification already carried out
 
-The server logic was executed against an in-memory stand-in for the Google Sheets,
-Lock, Cache, Properties and Session services, and the three HTML files were rendered
-in a real browser. 63 checks pass, covering:
+Everything below was run by machine before delivery. It is not a substitute for the test
+checklists, which exercise the parts only Google can provide: real authentication, real
+concurrency, real phones, and the Sheet's own dropdown validation.
+
+### Stage 1 — 63 checks pass
+
+The server logic was executed against an in-memory stand-in for the Google Sheets, Lock,
+Cache, Properties and Session services, and the HTML was rendered in a real browser.
 
 - setup creates all 15 tables with exactly the specified headers, in order, and is
   idempotent; re-running changes no data
@@ -235,6 +354,64 @@ in a real browser. 63 checks pass, covering:
 - the phone layout has no horizontal overflow, 16 px inputs (so iOS does not zoom)
   and no console errors
 
-This is not a substitute for the test checklist in `docs/STAGE1_TEST_CHECKLIST.md`,
-which exercises the parts only Google can provide: real authentication, real
-concurrency, and the Sheet's own dropdown validation.
+### Stage 2 — 48 further checks pass
+
+- the Stage 2 upgrade adds its columns, labels and Config keys to a Sheet that already
+  holds Stage 1 data, without disturbing it, and is idempotent
+- class creation: duplicate workshop-and-session-number refused, end before start
+  refused, a facilitator cannot assign a class to someone else, a participant cannot
+  create one at all
+- only one class per workshop can be the final one; moving the flag is audited
+- the rotating code is six digits, is stable within its minute, changes at the minute
+  boundary, and differs between classes at the same moment
+- 4,984 distinct codes in 5,000 consecutive windows — no visible bias
+- **a code three minutes old is refused**, and the refusal is written to `AuditLog`
+  with no attendance row created; this is the test the whole scheme exists for
+- check-in is refused before the window opens, accepted inside it, refused after it
+  closes, and refused for a cancelled class
+- checking in twice creates one row, not two
+- manual check-in by the facilitator works with no code and outside the window, is
+  marked `manual`, and refuses an unknown participant code
+- a second facilitator can neither see nor touch the first one's class; an Admin can
+  see every class
+- removing a check-in writes the entire removed record to `AuditLog` before deleting
+- a participant's own screen shows only their own attendance
+- the class-list CSV carries a byte order mark (so Excel reads Malay names correctly)
+  and escapes commas and quotation marks
+- **the class secret appears in no reply sent to the browser, and in no export**
+- times and dates typed by hand into the Sheet in seven different formats are
+  understood; nonsense is rejected rather than guessed at
+- a class running past midnight produces a sane check-in window
+- no nested lock in any Stage 2 path; a busy lock writes nothing
+- no `Date` object reaches the browser
+
+### The QR encoder
+
+`QrJs.html` was checked against two independent implementations:
+
+- its output was compared symbol by symbol with the `segno` reference encoder across
+  all 40 versions and all four error-correction levels
+- **681 of 681 generated symbols were decoded by ZXing back to the exact original
+  text**, with no misreads and no failures
+- the QR actually drawn on the rendered facilitator screen was decoded by ZXing and
+  matched the check-in URL the server had generated, character for character
+
+### Two defects found by rendering the screens, and fixed
+
+Rendering the real screens in a browser found two faults that no unit test would have
+caught, both now corrected in `ClientJs.html`:
+
+1. `renderTabs()` sent any screen without a tab of its own back to the home screen. The
+   live check-in screen is opened from the class list, not from a tab, so **the
+   facilitator could never open it**. Screens reached from inside other screens are now
+   declared in `SUBVIEWS` and keep their parent tab highlighted.
+2. Start-up sent every person without a participant record to the registration form —
+   including facilitators and Admins, who run the programme and may never attend it.
+   They now land on the home screen, which still offers them registration if they want
+   it.
+
+### Reproducing this
+
+The verification harness is not part of the deployed system and is not in this folder;
+it runs the `.gs` files under Node against stand-in Google services. If you want it for
+a future stage, ask, and it can be committed under `tools/`.

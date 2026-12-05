@@ -346,6 +346,14 @@ function DEFAULT_CONFIG_() {
     ['support_email', '', 'Where users should write if something is wrong.'],
     ['checkin_token_seconds', 60, 'Stage 2: how often the check-in QR code changes.'],
     ['checkin_token_grace_windows', 1, 'Stage 2: how many expired windows are still accepted (clock drift).'],
+    ['session_code_prefix', 'HTPN-S-', 'Prefix of the session id.'],
+    ['session_code_digits', 5, 'Digits after the session prefix, e.g. HTPN-S-00001.'],
+    ['attendance_code_prefix', 'HTPN-A-', 'Prefix of the attendance id.'],
+    ['attendance_code_digits', 6, 'Digits after the attendance prefix.'],
+    ['checkin_opens_minutes_before', 30, 'Check-in opens this many minutes before the class starts.'],
+    ['checkin_closes_minutes_after', 30, 'Check-in closes this many minutes after the class ends.'],
+    ['facilitator_poll_seconds', 10, 'How often the facilitator screen refreshes the live list.'],
+    ['webapp_url', '', 'Only set this if the QR code points at the wrong address. Blank = work it out automatically.'],
     ['pretest_open_hours_before', 24, 'Stage 3: pre-test opens this many hours before the session starts.'],
     ['pretest_close_minutes_after_start', 15, 'Stage 3: pre-test closes this many minutes after the start time.'],
     ['posttest_open_minutes_before_end', 30, 'Stage 3: post-test opens in the last N minutes of the final session.'],
@@ -376,6 +384,7 @@ function DEFAULT_LABELS_() {
     ['btn_save', 'Simpan', 'Save', 'all'],
     ['btn_submit', 'Hantar', 'Submit', 'all'],
     ['btn_cancel', 'Batal', 'Cancel', 'all'],
+    ['btn_edit', 'Kemas kini', 'Edit', 'all'],
     ['btn_refresh', 'Muat semula', 'Refresh', 'all'],
     ['btn_close', 'Tutup', 'Close', 'all'],
     ['loading', 'Memuatkan...', 'Loading...', 'all'],
@@ -456,6 +465,75 @@ function DEFAULT_LABELS_() {
     ['dq_cadre_other_blank', 'Kategori "Lain-lain" tanpa penjelasan', 'Cadre "Other" with no specified text', 'admin'],
     ['dq_unknown_department', 'Jabatan yang tiada dalam senarai', 'Departments not in the Lists sheet', 'admin'],
     ['dq_all_clear', 'Tiada isu dijumpai.', 'No issues found.', 'admin'],
+
+    ['nav_checkin', 'Daftar Hadir', 'Check in', 'nav'],
+    ['nav_sessions', 'Kelas', 'Classes', 'nav'],
+
+    ['checkin_title', 'Daftar Kehadiran', 'Check in', 'checkin'],
+    ['checkin_intro', 'Imbas kod QR yang dipaparkan oleh fasilitator, atau pilih kelas di bawah dan masukkan kod 6 angka yang dipaparkan di skrin.', 'Scan the QR code the facilitator is showing, or pick your class below and type the 6-digit code on the screen.', 'checkin'],
+    ['checkin_no_open', 'Tiada kelas dibuka untuk pendaftaran kehadiran pada masa ini.', 'No class is open for check-in at the moment.', 'checkin'],
+    ['checkin_pick', 'Pilih kelas', 'Choose your class', 'checkin'],
+    ['checkin_code', 'Kod 6 angka', '6-digit code', 'checkin'],
+    ['checkin_code_hint', 'Kod bertukar setiap minit. Masukkan kod yang dipaparkan sekarang.', 'The code changes every minute. Type the code showing right now.', 'checkin'],
+    ['checkin_btn', 'Daftar hadir', 'Check in', 'checkin'],
+    ['checkin_working', 'Mendaftarkan kehadiran anda...', 'Checking you in...', 'checkin'],
+    ['checkin_done', 'Kehadiran anda telah direkodkan.', 'Your attendance has been recorded.', 'checkin'],
+    ['checkin_already', 'Anda telah pun berdaftar hadir untuk kelas ini.', 'You were already checked in for this class.', 'checkin'],
+    ['checkin_my_list', 'Kehadiran saya', 'My attendance', 'checkin'],
+    ['checkin_none_yet', 'Belum ada rekod kehadiran.', 'No attendance recorded yet.', 'checkin'],
+    ['checkin_register_first', 'Sila daftar sebagai peserta dahulu. Kehadiran anda akan direkodkan selepas itu.', 'Please register as a participant first. Your attendance will be recorded afterwards.', 'checkin'],
+
+    ['f_workshop', 'Bengkel', 'Workshop', 'session'],
+    ['f_session_number', 'Sesi ke-', 'Session number', 'session'],
+    ['f_date', 'Tarikh', 'Date', 'session'],
+    ['f_start_time', 'Masa mula', 'Start time', 'session'],
+    ['f_end_time', 'Masa tamat', 'End time', 'session'],
+    ['f_venue', 'Tempat / pautan', 'Venue or link', 'session'],
+    ['f_mode', 'Kaedah', 'Mode', 'session'],
+    ['f_facilitator', 'Fasilitator', 'Facilitator', 'session'],
+    ['f_capacity', 'Kapasiti', 'Capacity', 'session'],
+    ['f_is_final_session', 'Kelas terakhir bengkel ini', 'Final class of this workshop', 'session'],
+    ['f_is_final_hint', 'Tandakan satu kelas sahaja bagi setiap bengkel. Pasca-ujian akan dibuka pada kelas ini.', 'Tick exactly one class per workshop. The post-test opens during this class.', 'session'],
+    ['f_status', 'Status', 'Status', 'session'],
+
+    ['sess_title', 'Kelas Saya', 'My Classes', 'session'],
+    ['sess_title_admin', 'Semua Kelas', 'All Classes', 'session'],
+    ['sess_intro', 'Cipta kelas, paparkan kod QR berputar, dan pantau kehadiran secara langsung.', 'Create a class, show the rotating QR code, and watch attendance as it happens.', 'session'],
+    ['sess_new', 'Kelas baharu', 'New class', 'session'],
+    ['sess_edit', 'Kemas kini kelas', 'Edit class', 'session'],
+    ['sess_none', 'Belum ada kelas.', 'No classes yet.', 'session'],
+    ['sess_run', 'Buka skrin kehadiran', 'Open check-in screen', 'session'],
+    ['sess_back', 'Kembali ke senarai kelas', 'Back to the class list', 'session'],
+    ['sess_attended', 'Hadir', 'Checked in', 'session'],
+    ['sess_final_badge', 'Kelas terakhir', 'Final class', 'session'],
+    ['sess_saved', 'Kelas telah disimpan.', 'The class has been saved.', 'session'],
+
+    ['run_title', 'Skrin Kehadiran', 'Check-in screen', 'run'],
+    ['run_projector', 'Paparkan skrin ini kepada peserta. Kod bertukar setiap minit.', 'Show this screen to the class. The code changes every minute.', 'run'],
+    ['run_code_label', 'Kod kehadiran', 'Check-in code', 'run'],
+    ['run_expires_in', 'Kod baharu dalam', 'New code in', 'run'],
+    ['run_seconds', 'saat', 'seconds', 'run'],
+    ['run_not_open', 'Pendaftaran kehadiran belum dibuka untuk kelas ini.', 'Check-in is not open for this class yet.', 'run'],
+    ['run_closed', 'Pendaftaran kehadiran telah ditutup untuk kelas ini.', 'Check-in has closed for this class.', 'run'],
+    ['run_opens_at', 'Dibuka pada', 'Opens at', 'run'],
+    ['run_closes_at', 'Ditutup pada', 'Closes at', 'run'],
+    ['run_live', 'Kehadiran langsung', 'Live attendance', 'run'],
+    ['run_of_capacity', 'daripada kapasiti', 'of capacity', 'run'],
+    ['run_over_capacity', 'Kehadiran melebihi kapasiti yang dirancang.', 'Attendance is above the planned capacity.', 'run'],
+    ['run_manual', 'Daftar hadir secara manual', 'Check someone in by hand', 'run'],
+    ['run_manual_hint', 'Masukkan kod peserta (contoh: HTPN-P-00001) bagi peserta yang tidak dapat mengimbas.', 'Enter the participant code (for example HTPN-P-00001) for anyone who cannot scan.', 'run'],
+    ['run_manual_add', 'Tambah', 'Add', 'run'],
+    ['run_export', 'Muat turun senarai kelas (CSV)', 'Download the class list (CSV)', 'run'],
+    ['run_undo', 'Buang', 'Remove', 'run'],
+    ['run_undo_confirm', 'Buang rekod kehadiran ini? Tindakan ini direkodkan dalam log audit.', 'Remove this attendance record? The removal is written to the audit log.', 'run'],
+    ['run_qr_unavailable', 'Kod QR tidak dapat dipaparkan kerana alamat aplikasi web belum diketahui. Sebarkan kod 6 angka, atau tetapkan webapp_url dalam helaian Config.', 'The QR code cannot be shown because the web app address is not known yet. Read out the 6-digit code instead, or set webapp_url in the Config sheet.', 'run'],
+    ['run_no_attendance', 'Belum ada peserta mendaftar hadir.', 'Nobody has checked in yet.', 'run'],
+
+    ['err_E_BAD_CODE', 'Kod itu salah atau telah luput. Sila lihat skrin dan masukkan kod terkini.', 'That code is wrong or has expired. Look at the screen and type the current code.', 'all'],
+    ['err_E_CHECKIN_NOT_OPEN', 'Pendaftaran kehadiran belum dibuka untuk kelas ini.', 'Check-in has not opened for this class yet.', 'all'],
+    ['err_E_CHECKIN_CLOSED', 'Pendaftaran kehadiran telah ditutup untuk kelas ini.', 'Check-in has closed for this class.', 'all'],
+    ['err_E_SESSION_CANCELLED', 'Kelas ini telah dibatalkan.', 'This class was cancelled.', 'all'],
+    ['err_E_SESSION_INCOMPLETE', 'Tarikh atau masa kelas ini tidak lengkap. Sila hubungi fasilitator.', 'This class has an incomplete date or time. Please tell the facilitator.', 'all'],
 
     ['err_required', 'Medan ini wajib diisi.', 'This field is required.', 'all'],
     ['err_E_BUSY', 'Sistem sedang sibuk kerana ramai pengguna menghantar maklumat pada masa yang sama. Sila cuba lagi dalam beberapa saat.', 'The system is busy because several people are submitting at once. Please try again in a few seconds.', 'all'],
@@ -676,11 +754,11 @@ function styleSheet_(sh, def) {
 
   // Date and timestamp columns, recognised by their name.
   var rows = Math.max(sh.getMaxRows() - 1, 1);
-  var clockOnly = ['start_time', 'end_time'];               // 09:00, not a date
+  var clockOnly = ['start_time', 'end_time'];     // kept as the text 09:00
   var dateOnly  = ['date', 'as_of_date', 'date_deployed'];  // 2026-12-05
   headers.forEach(function (h, i) {
     var fmt = null;
-    if (clockOnly.indexOf(h) !== -1)      { fmt = 'hh:mm'; }
+    if (clockOnly.indexOf(h) !== -1)      { fmt = '@'; }   // plain text 09:00
     else if (dateOnly.indexOf(h) !== -1)  { fmt = 'yyyy-mm-dd'; }
     else if (/(_at|_on|_time|_timestamp|_expires)$/.test(h)) { fmt = 'yyyy-mm-dd hh:mm:ss'; }
     if (fmt) { sh.getRange(2, i + 1, rows, 1).setNumberFormat(fmt); }

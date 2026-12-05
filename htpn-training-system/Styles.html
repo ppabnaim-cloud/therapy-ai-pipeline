@@ -134,6 +134,47 @@ tr:last-child td { border-bottom: 0; }
 .pill.warn { background: #fdf0dd; color: var(--warn); }
 .pill.bad  { background: #fdeceb; color: var(--bad); }
 
+/* ---------- Stage 2: check-in and the facilitator screen ---------------- */
+
+/* The six-digit box a participant types into: big, and numeric on a phone. */
+.code-input { font-family: "Roboto Mono", Consolas, monospace; font-size: 28px;
+              letter-spacing: 8px; text-align: center; font-weight: 700; }
+
+/* The code on the facilitator's screen, meant to be read from the back of a room. */
+.code-big { font-family: "Roboto Mono", Consolas, monospace; font-weight: 700;
+            font-size: 44px; letter-spacing: 6px; text-align: center; color: var(--teal-dark);
+            margin: 10px 0 6px; line-height: 1.1; }
+
+.qr-wrap { display: flex; justify-content: center; padding: 6px 0 2px; }
+.qr-wrap canvas { max-width: 100%; height: auto; image-rendering: pixelated;
+                  border: 1px solid var(--line); border-radius: 6px; }
+
+/* The bar that drains away as the code approaches its next change. */
+.countdown { height: 8px; background: #e3e9ed; border-radius: 999px; overflow: hidden;
+             margin: 4px 0 6px; }
+.countdown-bar { height: 100%; width: 100%; background: var(--teal);
+                 transition: width .25s linear; }
+
+/* Small buttons that sit inside a table row. */
+.btn-inline { min-height: 34px; padding: 4px 12px; font-size: 13px; font-weight: 600;
+              font-family: inherit; cursor: pointer; border-radius: 6px;
+              border: 1px solid var(--teal); background: var(--teal); color: #fff; }
+.btn-inline.ghost { background: transparent; color: var(--teal); border-color: var(--line); }
+.btn-inline:active { opacity: .8; }
+
+/* One text box and one button side by side. */
+.inline-form { display: flex; gap: 8px; align-items: stretch; margin: 0 0 10px; }
+.inline-form input { flex: 1 1 auto; }
+.inline-form .btn { width: auto; flex: 0 0 auto; min-width: 96px; margin: 0; }
+
+@media (min-width: 640px) {
+  .code-big { font-size: 60px; }
+}
+/* On a projector or a large screen, make the code and QR as big as possible. */
+@media (min-width: 1100px) {
+  .code-big { font-size: 76px; letter-spacing: 10px; }
+}
+
 /* ---------- toast -------------------------------------------------------- */
 .toast { position: fixed; left: 12px; right: 12px; bottom: 14px; z-index: 50;
          background: #22303a; color: #fff; padding: 12px 14px; border-radius: 8px;

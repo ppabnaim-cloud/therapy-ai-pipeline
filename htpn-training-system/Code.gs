@@ -49,14 +49,17 @@
  */
 function doGet(e) {
   var boot;
+  var deeplink = readDeepLink_(e);
   try {
     boot = getBootstrap_();
+    boot.deeplink = deeplink;
   } catch (err) {
     console.error('doGet bootstrap failed: ' + (err && err.stack ? err.stack : err));
     boot = {
       ok: false, code: 'E_SERVER', detail: String(err && err.message ? err.message : err),
       email: '', role: ROLE.GUEST, participant: null,
-      labels: defaultLabelsAsMap_(), lists: defaultListsAsMap_(), config: {}
+      labels: defaultLabelsAsMap_(), lists: defaultListsAsMap_(), config: {},
+      deeplink: deeplink
     };
   }
   var tpl = HtmlService.createTemplateFromFile('Index');
@@ -68,6 +71,20 @@ function doGet(e) {
     .setTitle('HIO Training & Impact Evaluation System — HTPN')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1.0')
     .setFaviconUrl('https://ssl.gstatic.com/docs/script/images/favicon.ico');
+}
+
+/**
+ * Reads the parameters a scanned QR code carries:
+ *   ...exec?p=checkin&s=HTPN-S-00001&c=482917
+ * Anything unexpected is ignored, so a mistyped link cannot break the page.
+ */
+function readDeepLink_(e) {
+  var p = (e && e.parameter) ? e.parameter : {};
+  if (String(p.p || '') !== 'checkin') { return null; }
+  var sid = String(p.s || '').trim().toUpperCase().substring(0, 40);
+  var code = String(p.c || '').replace(/\D/g, '').substring(0, 6);
+  if (!sid) { return null; }
+  return { page: 'checkin', session_id: sid, code: code };
 }
 
 /** Lets one HTML file pull in another (used for Styles and ClientJs). */
@@ -107,6 +124,7 @@ function getBootstrap_() {
     role       : role,
     domain_ok  : isAllowedDomain_(email),
     participant: ownView_(participant),
+    can_facilitate: (role === ROLE.ADMIN || role === ROLE.FACILITATOR),
     labels     : getLabels_(),
     lists      : getLists_(),
     config     : {
@@ -152,6 +170,76 @@ function apiUpdateProfile(payload) {
     var res = updateOwnProfile_(ctx, payload);
     if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
     return ok_(res);
+  });
+}
+
+/* --- Stage 2: classes, check-in and the facilitator view ------------------ */
+
+/** Classes open for check-in right now. Any registered participant may ask. */
+function apiOpenSessions() {
+  return apiCall_('apiOpenSessions', function (ctx) {
+    return ok_({ sessions: openSessionsNow_(Date.now()), server_now: fmtStamp_(new Date()) });
+  });
+}
+
+/** A participant checking in, by QR scan or by typing the 6-digit code. */
+function apiCheckIn(payload) {
+  return apiCall_('apiCheckIn', function (ctx) {
+    payload = payload || {};
+    return ok_(checkInSelf_(ctx, payload.session_id, payload.code));
+  });
+}
+
+/** The participant's own attendance history. */
+function apiMyAttendance() {
+  return apiCall_('apiMyAttendance', function (ctx) {
+    return ok_({ attendance: myAttendance_(ctx) });
+  });
+}
+
+/** The classes this facilitator may manage (all of them, for an Admin). */
+function apiSessionsList() {
+  return apiCall_('apiSessionsList', function (ctx) {
+    return ok_({ sessions: listSessionsFor_(ctx), me: ctx.email, is_admin: isAdmin_(ctx) });
+  });
+}
+
+/** Creates a class, or saves changes to one. */
+function apiSessionSave(payload) {
+  return apiCall_('apiSessionSave', function (ctx) {
+    payload = payload || {};
+    var res = payload.session_id ? updateSession_(ctx, payload) : createSession_(ctx, payload);
+    if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
+    return ok_(res);
+  });
+}
+
+/** Everything the running check-in screen needs, in one call. */
+function apiSessionLive(sessionId) {
+  return apiCall_('apiSessionLive', function (ctx) {
+    return ok_(facilitatorLive_(ctx, sessionId));
+  });
+}
+
+/** The facilitator checking somebody in by hand. */
+function apiCheckInManual(payload) {
+  return apiCall_('apiCheckInManual', function (ctx) {
+    payload = payload || {};
+    return ok_(checkInManual_(ctx, payload.session_id, payload.participant_code));
+  });
+}
+
+/** Removing an attendance record that should not be there. */
+function apiUndoCheckIn(attendanceId) {
+  return apiCall_('apiUndoCheckIn', function (ctx) {
+    return ok_(undoCheckIn_(ctx, attendanceId));
+  });
+}
+
+/** The class register as CSV text, which the browser then saves to a file. */
+function apiClassListCsv(sessionId) {
+  return apiCall_('apiClassListCsv', function (ctx) {
+    return ok_(classListCsv_(ctx, sessionId));
   });
 }
 

@@ -22,7 +22,11 @@ var APP = {
   lang : 'bm',
   view : 'home',
   busy : false,
-  adminTab : 'roles'
+  adminTab : 'roles',
+  // Stage 2 working state
+  checkin : { sessions: null, picked: '', pending: null },
+  sessions: { list: null, editing: null },
+  run     : { id: '', data: null, offset: 0, lastCode: '', poll: null, tick: null }
 };
 
 /* ==========================================================================
@@ -135,17 +139,37 @@ function renderChrome() {
 function visibleTabs() {
   var tabs = [{ id: 'home', label: 'nav_home' }];
   var registered = !!(APP.boot && APP.boot.participant);
-  if (!registered) { tabs.push({ id: 'register', label: 'nav_register' }); }
-  else { tabs.push({ id: 'profile', label: 'nav_profile' }); }
+  if (!registered) {
+    tabs.push({ id: 'register', label: 'nav_register' });
+  } else {
+    tabs.push({ id: 'checkin', label: 'nav_checkin' });
+    tabs.push({ id: 'profile', label: 'nav_profile' });
+  }
+  if (APP.boot && APP.boot.can_facilitate) { tabs.push({ id: 'sessions', label: 'nav_sessions' }); }
   if (APP.boot && APP.boot.role === 'Admin') { tabs.push({ id: 'admin', label: 'nav_admin' }); }
   return tabs;
 }
 
+/**
+ * Some screens are opened from inside another screen rather than from a tab.
+ * The live check-in screen ("run") is opened from the class list, so it has no
+ * tab of its own. It must still count as a legal screen, and it keeps its
+ * parent tab highlighted. Add a row here if a later stage adds such a screen.
+ */
+var SUBVIEWS = { run: 'sessions' };
+
 function renderTabs() {
   var tabs = visibleTabs();
-  if (!tabs.some(function (x) { return x.id === APP.view; })) { APP.view = 'home'; }
+  // Which tab should look selected for the screen we are on.
+  var parent = SUBVIEWS[APP.view] || APP.view;
+  // Only fall back to home if the screen is one this user may not see at all
+  // (for example a participant with 'sessions' left over in APP.view).
+  if (!tabs.some(function (x) { return x.id === parent; })) {
+    APP.view = 'home';
+    parent = 'home';
+  }
   $('nav').innerHTML = tabs.map(function (x) {
-    return '<button type="button" class="tab' + (x.id === APP.view ? ' active' : '') +
+    return '<button type="button" class="tab' + (x.id === parent ? ' active' : '') +
            '" data-go="' + x.id + '">' + esc(t(x.label)) + '</button>';
   }).join('');
 }
@@ -191,7 +215,11 @@ function profileFields() {
 function fieldHtml(f, value) {
   var star = f.required ? ' <span class="req">' + esc(t('required_marker')) + '</span>' : '';
   var input;
-  if (f.type === 'select') {
+  if (f.type === 'date' || f.type === 'time') {
+    // Phones show their own date and time pickers for these, which is far
+    // easier on a ward than typing into a plain box.
+    input = '<input type="' + f.type + '" id="in_' + f.id + '" value="' + esc(value || '') + '">';
+  } else if (f.type === 'select') {
     var opts = ['<option value="">' + esc(t('opt_select')) + '</option>'];
     listOf(f.list).forEach(function (o) {
       opts.push('<option value="' + esc(o.value) + '"' +
@@ -258,6 +286,7 @@ function validateFields(fields) {
 
 function render() {
   if (!APP.boot) { return; }
+  if (APP.view !== 'run') { stopTimers(); }
 
   if (APP.boot.ok === false && APP.boot.code === 'E_SETUP') { return renderSetupNeeded(); }
   if (!APP.boot.email) { return renderBlocked('err_E_NOT_SIGNED_IN'); }
@@ -266,8 +295,27 @@ function render() {
 
   if (APP.view === 'register') { return renderRegister(); }
   if (APP.view === 'profile')  { return renderProfile(); }
+  if (APP.view === 'checkin')  { return renderCheckin(); }
+  if (APP.view === 'sessions') { return renderSessions(); }
+  if (APP.view === 'run')      { return renderRun(); }
   if (APP.view === 'admin')    { return renderAdmin(); }
   return renderHome();
+}
+
+/**
+ * The running check-in screen keeps two timers going. Every change of screen
+ * must stop them, or they carry on polling the server in the background.
+ */
+window.addEventListener('resize', function () {
+  if (APP.view === 'run' && APP.run.data && APP.run.lastCode) {
+    APP.run.lastCode = '';          // forces the next paint to redraw the QR
+    paintRun(APP.run.data);
+  }
+});
+
+function stopTimers() {
+  if (APP.run.poll) { clearTimeout(APP.run.poll); APP.run.poll = null; }
+  if (APP.run.tick) { clearInterval(APP.run.tick); APP.run.tick = null; }
 }
 
 function renderBlocked(labelKey) {
@@ -442,6 +490,15 @@ function submitRegister() {
     APP.boot.participant = res.data.participant;
     APP.boot.role = res.data.role;
     toast(t('msg_registered'));
+    var pending = APP.checkin.pending;
+    if (pending) {
+      // They arrived by scanning a QR code; carry on where they left off.
+      APP.checkin.pending = null;
+      APP.checkin.picked = pending.session_id;
+      go('checkin');
+      if (pending.code) { submitCheckin(pending.session_id, pending.code); }
+      return;
+    }
     go('home');
   }).catch(function (err) {
     setBusy(false);
@@ -524,6 +581,435 @@ function submitProfile() {
     toast(t('err_E_SERVER'), true);
     console.error(err);
   });
+}
+
+/* ==========================================================================
+   STAGE 2a. CHECKING IN (the participant's screen)
+   ========================================================================== */
+
+function renderCheckin() {
+  var html = '<div class="card">' +
+    '<h2>' + esc(t('checkin_title')) + '</h2>' +
+    '<p class="muted small">' + esc(t('checkin_intro')) + '</p>' +
+    '<div id="checkinBody"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h2>' + esc(t('checkin_my_list')) + '</h2>' +
+      '<div id="myAttendance"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  $('view').innerHTML = html;
+  loadOpenSessions();
+  loadMyAttendance();
+}
+
+function loadOpenSessions() {
+  srv('apiOpenSessions').then(function (res) {
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.checkin.sessions = res.data.sessions || [];
+    var body = $('checkinBody');
+    if (!body) { return; }
+    if (!APP.checkin.sessions.length) {
+      body.innerHTML = '<div class="notice">' + esc(t('checkin_no_open')) + '</div>' +
+        '<button type="button" class="btn ghost" data-act="reload-checkin">' +
+          esc(t('btn_refresh')) + '</button>';
+      return;
+    }
+    if (!APP.checkin.picked ||
+        !APP.checkin.sessions.some(function (x) { return x.session_id === APP.checkin.picked; })) {
+      APP.checkin.picked = APP.checkin.sessions[0].session_id;
+    }
+    var opts = APP.checkin.sessions.map(function (x) {
+      return '<option value="' + esc(x.session_id) + '"' +
+        (x.session_id === APP.checkin.picked ? ' selected' : '') + '>' +
+        esc(labelFor('workshop', x.workshop) + ' · ' + t('f_session_number') + ' ' +
+            x.session_number + ' · ' + x.start_time + '-' + x.end_time + ' · ' + x.venue) +
+        '</option>';
+    }).join('');
+    body.innerHTML =
+      '<div class="field"><label for="in_ci_session">' + esc(t('checkin_pick')) + '</label>' +
+        '<select id="in_ci_session">' + opts + '</select></div>' +
+      '<div class="field"><label for="in_ci_code">' + esc(t('checkin_code')) + '</label>' +
+        '<input type="text" id="in_ci_code" inputmode="numeric" pattern="[0-9]*" ' +
+          'maxlength="6" autocomplete="off" class="code-input" placeholder="000000">' +
+        '<p class="hint">' + esc(t('checkin_code_hint')) + '</p></div>' +
+      '<button type="button" class="btn" data-act="do-checkin">' +
+        esc(t('checkin_btn')) + '</button>';
+    var sel = $('in_ci_session');
+    if (sel) { sel.addEventListener('change', function () { APP.checkin.picked = sel.value; }); }
+    var inp = $('in_ci_code');
+    if (inp) {
+      inp.addEventListener('input', function () {
+        inp.value = inp.value.replace(/\D/g, '').substring(0, 6);
+        if (inp.value.length === 6) { submitCheckin(); }      // no need to press anything
+      });
+      inp.focus();
+    }
+  });
+}
+
+function loadMyAttendance() {
+  srv('apiMyAttendance').then(function (res) {
+    var box = $('myAttendance');
+    if (!box) { return; }
+    if (!res || !res.ok) { box.innerHTML = ''; return showServerError(res); }
+    var rows = res.data.attendance || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="muted small">' + esc(t('checkin_none_yet')) + '</p>';
+      return;
+    }
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('f_workshop')) + '</th><th>' + esc(t('f_session_number')) + '</th>' +
+      '<th>' + esc(t('f_date')) + '</th><th>' + esc(t('f_venue')) + '</th>' +
+      '<th>' + esc(t('run_live')) + '</th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function (a) {
+        return '<tr><td>' + esc(a.workshop) + '</td><td>' + esc(a.session_number) + '</td>' +
+          '<td>' + esc(a.date) + '</td><td class="wrap">' + esc(a.venue) + '</td>' +
+          '<td>' + esc(a.checkin_time) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  });
+}
+
+function submitCheckin(sessionId, code) {
+  var sid = sessionId || APP.checkin.picked ||
+            ($('in_ci_session') ? $('in_ci_session').value : '');
+  var c = code || ($('in_ci_code') ? $('in_ci_code').value : '');
+  c = String(c).replace(/\D/g, '');
+  if (!sid) { toast(t('err_required'), true); return; }
+  if (c.length !== 6) { toast(t('checkin_code_hint'), true); return; }
+
+  setBusy(true);
+  toast(t('checkin_working'));
+  srv('apiCheckIn', { session_id: sid, code: c }).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) {
+      showServerError(res);
+      var inp = $('in_ci_code');
+      if (inp) { inp.value = ''; inp.focus(); }
+      return;
+    }
+    toast(res.data.created ? t('checkin_done') : t('checkin_already'));
+    APP.checkin.picked = sid;
+    go('checkin');
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+/* ==========================================================================
+   STAGE 2b. THE FACILITATOR'S CLASS LIST
+   ========================================================================== */
+
+function renderSessions() {
+  if (APP.sessions.editing) { return renderSessionForm(); }
+  $('view').innerHTML = '<div class="card">' +
+    '<h2>' + esc(t(APP.boot.role === 'Admin' ? 'sess_title_admin' : 'sess_title')) + '</h2>' +
+    '<p class="muted small">' + esc(t('sess_intro')) + '</p>' +
+    '<button type="button" class="btn" data-act="session-new">' + esc(t('sess_new')) + '</button>' +
+    '<div id="sessionList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadSessions();
+}
+
+function loadSessions() {
+  srv('apiSessionsList').then(function (res) {
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.sessions.list = res.data.sessions || [];
+    var box = $('sessionList');
+    if (!box) { return; }
+    if (!APP.sessions.list.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('sess_none')) + '</p>';
+      return;
+    }
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('f_date')) + '</th><th>' + esc(t('f_workshop')) + '</th>' +
+      '<th>' + esc(t('f_session_number')) + '</th><th>' + esc(t('f_venue')) + '</th>' +
+      '<th>' + esc(t('f_status')) + '</th><th>' + esc(t('sess_attended')) + '</th>' +
+      '<th></th></tr></thead><tbody>' +
+      APP.sessions.list.map(function (x) {
+        return '<tr>' +
+          '<td>' + esc(x.date) + '<div class="muted small">' +
+            esc(x.start_time + '-' + x.end_time) + '</div></td>' +
+          '<td>' + esc(x.workshop) +
+            (x.is_final_session === 'Yes'
+              ? ' <span class="pill warn">' + esc(t('sess_final_badge')) + '</span>' : '') +
+          '</td>' +
+          '<td>' + esc(x.session_number) + '</td>' +
+          '<td class="wrap">' + esc(x.venue) + '<div class="muted small">' +
+            esc(labelFor('mode', x.mode)) + '</div></td>' +
+          '<td><span class="pill ' + (x.status === 'Cancelled' ? 'bad' :
+              (x.status === 'Open' ? 'ok' : '')) + '">' +
+            esc(labelFor('session_status', x.status)) + '</span></td>' +
+          '<td><strong>' + esc(x.attendance_count) + '</strong>' +
+            '<span class="muted small"> / ' + esc(x.capacity) + '</span></td>' +
+          '<td style="white-space:nowrap">' +
+            '<button type="button" class="btn-inline" data-run="' + esc(x.session_id) + '">' +
+              esc(t('sess_run')) + '</button> ' +
+            '<button type="button" class="btn-inline ghost" data-editsession="' +
+              esc(x.session_id) + '">' + esc(t('btn_edit')) + '</button>' +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  });
+}
+
+function sessionFields() {
+  return [
+    { id: 'workshop', label: 'f_workshop', type: 'select', list: 'workshop', required: true },
+    { id: 'session_number', label: 'f_session_number', type: 'text', required: true, max: 2 },
+    { id: 'date', label: 'f_date', type: 'date', required: true },
+    { id: 'start_time', label: 'f_start_time', type: 'time', required: true },
+    { id: 'end_time', label: 'f_end_time', type: 'time', required: true },
+    { id: 'venue', label: 'f_venue', type: 'text', required: true, max: 120, full: true },
+    { id: 'mode', label: 'f_mode', type: 'select', list: 'mode', required: true },
+    { id: 'capacity', label: 'f_capacity', type: 'text', required: true, max: 4 },
+    { id: 'status', label: 'f_status', type: 'select', list: 'session_status', required: true }
+  ];
+}
+
+function renderSessionForm() {
+  var e = APP.sessions.editing;
+  var isNew = !e.session_id;
+  var f = sessionFields();
+  var inputs = f.map(function (x) { return fieldHtml(x, e[x.id] === undefined ? '' : e[x.id]); }).join('');
+
+  $('view').innerHTML = '<div class="card">' +
+    '<h2>' + esc(t(isNew ? 'sess_new' : 'sess_edit')) + '</h2>' +
+    (isNew ? '' : '<p class="muted small"><span class="code-chip">' +
+       esc(e.session_id) + '</span></p>') +
+    '<div class="form-grid">' + inputs + '</div>' +
+    (APP.boot.role === 'Admin'
+      ? '<div class="field full"><label for="in_facilitator_email">' + esc(t('f_facilitator')) +
+        '</label><input type="text" id="in_facilitator_email" value="' +
+        esc(e.facilitator_email || APP.boot.email) + '"></div>'
+      : '') +
+    '<div class="consent">' +
+      '<input type="checkbox" id="in_is_final_session"' +
+        (e.is_final_session === 'Yes' ? ' checked' : '') + '>' +
+      '<label class="ctext" for="in_is_final_session">' + esc(t('f_is_final_session')) +
+        '<br><span class="muted small">' + esc(t('f_is_final_hint')) + '</span></label>' +
+    '</div>' +
+    '<div class="btn-row">' +
+      '<button type="button" class="btn" data-act="session-save">' + esc(t('btn_save')) + '</button>' +
+      '<button type="button" class="btn ghost" data-act="session-cancel">' + esc(t('btn_cancel')) + '</button>' +
+    '</div></div>';
+}
+
+function submitSession() {
+  var f = sessionFields();
+  var check = validateFields(f);
+  if (!check.ok) {
+    toast(t('err_E_VALIDATION'), true);
+    var first = $('fld_' + Object.keys(check.errors)[0]);
+    if (first) { first.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+  var payload = check.values;
+  payload.session_id = APP.sessions.editing.session_id || '';
+  payload.is_final_session = $('in_is_final_session').checked;
+  if ($('in_facilitator_email')) { payload.facilitator_email = $('in_facilitator_email').value; }
+
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiSessionSave', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { showServerError(res); applyServerFieldErrors(res); return; }
+    toast(t('sess_saved'));
+    APP.sessions.editing = null;
+    go('sessions');
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+/* ==========================================================================
+   STAGE 2c. THE RUNNING CHECK-IN SCREEN (QR + live attendance)
+   ========================================================================== */
+
+/**
+ * How big to draw the QR code, in pixels.
+ * On a phone the screen is narrow, so a fixed 280 is as much as fits. On a
+ * projector the code must be readable from the back row, so it grows with the
+ * screen. The upper limit keeps it from filling the whole projection and
+ * pushing the attendance list out of sight.
+ */
+function qrSize() {
+  var side = Math.min(window.innerWidth || 360, window.innerHeight || 640);
+  return Math.round(Math.max(280, Math.min(640, side * 0.55)));
+}
+
+function renderRun() {
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<button type="button" class="btn ghost" data-go="sessions">' + esc(t('sess_back')) + '</button>' +
+      '<div id="runHead"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card" id="runQrCard" style="display:none">' +
+      '<p class="muted small">' + esc(t('run_projector')) + '</p>' +
+      '<div class="qr-wrap"><canvas id="qrCanvas"></canvas></div>' +
+      '<div class="code-big" id="runCode">------</div>' +
+      '<div class="countdown"><div class="countdown-bar" id="runBar"></div></div>' +
+      '<div class="muted small" id="runExpiry">&nbsp;</div>' +
+      '<div id="runQrNote"></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3 style="margin-top:0">' + esc(t('run_manual')) + '</h3>' +
+      '<p class="hint">' + esc(t('run_manual_hint')) + '</p>' +
+      '<div class="inline-form">' +
+        '<input type="text" id="in_manual_code" placeholder="HTPN-P-00001" maxlength="20">' +
+        '<button type="button" class="btn" data-act="manual-add">' + esc(t('run_manual_add')) + '</button>' +
+      '</div>' +
+      '<button type="button" class="btn secondary" data-act="export-class">' +
+        esc(t('run_export')) + '</button>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3 style="margin-top:0">' + esc(t('run_live')) + ' <span id="runCount" class="pill ok">0</span></h3>' +
+      '<div id="runList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadLive(true);
+}
+
+function loadLive(first) {
+  srv('apiSessionLive', APP.run.id).then(function (res) {
+    if (!res || !res.ok) { stopTimers(); return showServerError(res); }
+    if (APP.view !== 'run') { return; }            // the user navigated away mid-call
+    var d = res.data;
+    APP.run.data = d;
+    APP.run.offset = (d.token.now_ms || Date.now()) - Date.now();
+    paintRun(d);
+    if (first) {
+      stopTimers();
+      APP.run.tick = setInterval(tickRun, 250);
+    }
+    if (APP.run.poll) { clearTimeout(APP.run.poll); }
+    APP.run.poll = setTimeout(function () { loadLive(false); }, (d.poll_seconds || 10) * 1000);
+  }).catch(function (e) { stopTimers(); console.error(e); toast(t('err_E_SERVER'), true); });
+}
+
+function paintRun(d) {
+  var s = d.session;
+  $('runHead').innerHTML =
+    '<h2>' + esc(labelFor('workshop', s.workshop)) + '</h2>' +
+    '<div class="kv">' +
+      kv(t('f_session_number'), esc(s.session_number) +
+         (s.is_final_session === 'Yes'
+           ? ' <span class="pill warn">' + esc(t('sess_final_badge')) + '</span>' : '')) +
+      kv(t('f_date'), esc(s.date) + ' · ' + esc(s.start_time) + '-' + esc(s.end_time)) +
+      kv(t('f_venue'), esc(s.venue)) +
+      kv(t('f_status'), esc(labelFor('session_status', s.status))) +
+      kv(t('run_opens_at'), esc(d.opens_at)) +
+      kv(t('run_closes_at'), esc(d.closes_at)) +
+    '</div>' +
+    (d.open ? '' : '<div class="notice">' +
+       esc(t(d.closed_reason || 'run_not_open')) + '</div>');
+
+  $('runQrCard').style.display = d.open ? '' : 'none';
+
+  var count = d.count || 0;
+  var over = count > (s.capacity || 0);
+  var pill = $('runCount');
+  pill.textContent = count + ' / ' + (s.capacity || 0);
+  pill.className = 'pill ' + (over ? 'warn' : 'ok');
+
+  if (d.open && d.token.code && d.token.code !== APP.run.lastCode) {
+    APP.run.lastCode = d.token.code;
+    $('runCode').textContent = d.token.code.replace(/(\d{3})(\d{3})/, '$1 $2');
+    var note = $('runQrNote');
+    if (d.checkin_url) {
+      note.innerHTML = '';
+      try {
+        HTPNQR.draw($('qrCanvas'), d.checkin_url, { size: qrSize(), ec: 'M' });
+        $('qrCanvas').style.display = '';
+      } catch (err) {
+        $('qrCanvas').style.display = 'none';
+        note.innerHTML = '<div class="notice">' + esc(String(err.message || err)) + '</div>';
+        console.error(err);
+      }
+    } else {
+      $('qrCanvas').style.display = 'none';
+      note.innerHTML = '<div class="notice">' + esc(t('run_qr_unavailable')) + '</div>';
+    }
+  }
+
+  var list = d.attendance || [];
+  $('runList').innerHTML = (!list.length)
+    ? '<p class="muted">' + esc(t('run_no_attendance')) + '</p>'
+    : (over ? '<div class="notice">' + esc(t('run_over_capacity')) + '</div>' : '') +
+      '<div class="table-wrap"><table><thead><tr>' +
+        '<th>' + esc(t('tbl_code')) + '</th><th>' + esc(t('f_full_name')) + '</th>' +
+        '<th>' + esc(t('f_department')) + '</th><th>' + esc(t('tbl_timestamp')) + '</th>' +
+        '<th>' + esc(t('f_mode')) + '</th><th></th>' +
+      '</tr></thead><tbody>' +
+      list.map(function (a) {
+        return '<tr><td>' + esc(a.participant_code) + '</td>' +
+          '<td class="wrap">' + esc(a.full_name) + '</td>' +
+          '<td class="wrap">' + esc(a.department) + '</td>' +
+          '<td>' + esc(a.checkin_time) + '</td>' +
+          '<td>' + esc(labelFor('method', a.method)) + '</td>' +
+          '<td><button type="button" class="btn-inline ghost" data-undo="' +
+            esc(a.attendance_id) + '">' + esc(t('run_undo')) + '</button></td></tr>';
+      }).join('') + '</tbody></table></div>';
+}
+
+/** Runs four times a second: updates the countdown, and refetches on expiry. */
+function tickRun() {
+  var d = APP.run.data;
+  if (!d || !d.open || APP.view !== 'run') { return; }
+  var serverNow = Date.now() + APP.run.offset;
+  var left = (d.token.expires_ms - serverNow) / 1000;
+  var span = d.token.window_seconds || 60;
+  if (left <= 0) {
+    $('runBar').style.width = '0%';
+    if (APP.run.poll) { clearTimeout(APP.run.poll); APP.run.poll = null; }
+    APP.run.data.token.expires_ms += span * 1000;   // stops a burst of refetches
+    loadLive(false);
+    return;
+  }
+  $('runBar').style.width = Math.max(0, Math.min(100, (left / span) * 100)) + '%';
+  $('runExpiry').textContent = t('run_expires_in') + ' ' + Math.ceil(left) + ' ' + t('run_seconds');
+}
+
+function manualAdd() {
+  var code = String($('in_manual_code').value || '').trim().toUpperCase();
+  if (!code) { toast(t('err_required'), true); return; }
+  setBusy(true);
+  srv('apiCheckInManual', { session_id: APP.run.id, participant_code: code }).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    $('in_manual_code').value = '';
+    toast((res.data.created ? t('checkin_done') : t('checkin_already')) +
+          (res.data.full_name ? ' — ' + res.data.full_name : ''));
+    loadLive(false);
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+function undoCheckin(attendanceId) {
+  if (!window.confirm(t('run_undo_confirm'))) { return; }
+  setBusy(true);
+  srv('apiUndoCheckIn', attendanceId).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    toast(t('msg_saved'));
+    loadLive(false);
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+function exportClassList() {
+  setBusy(true);
+  srv('apiClassListCsv', APP.run.id).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    downloadText(res.data.filename, res.data.csv, 'text/csv;charset=utf-8');
+    toast(t('msg_saved') + ' (' + res.data.rows + ')');
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+/** Saves text the server produced as a file on the user's device. */
+function downloadText(filename, text, mime) {
+  var blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
 }
 
 /* ---------- admin panel --------------------------------------------------- */
@@ -809,8 +1295,18 @@ document.addEventListener('click', function (ev) {
       var goTo = el.getAttribute('data-go');
       var act  = el.getAttribute('data-act');
       var atab = el.getAttribute('data-atab');
+      var run  = el.getAttribute('data-run');
+      var edit = el.getAttribute('data-editsession');
+      var undo = el.getAttribute('data-undo');
       if (goTo) { go(goTo); return; }
       if (atab) { APP.adminTab = atab; renderAdmin(); return; }
+      if (run)  { APP.run.id = run; APP.run.lastCode = ''; APP.run.data = null; go('run'); return; }
+      if (undo) { undoCheckin(undo); return; }
+      if (edit) {
+        var hit = (APP.sessions.list || []).filter(function (x) { return x.session_id === edit; })[0];
+        if (hit) { APP.sessions.editing = hit; go('sessions'); }
+        return;
+      }
       if (act === 'submit-register') { submitRegister(); return; }
       if (act === 'submit-profile')  { submitProfile(); return; }
       if (act === 'save-role')       { saveRole(); return; }
@@ -818,6 +1314,13 @@ document.addEventListener('click', function (ev) {
       if (act === 'reload-boot')     { reloadBootstrap(); return; }
       if (act === 'runsetup')        { runSetupFromApp(); return; }
       if (act === 'refreshval')      { refreshValidationFromApp(); return; }
+      if (act === 'do-checkin')      { submitCheckin(); return; }
+      if (act === 'reload-checkin')  { loadOpenSessions(); return; }
+      if (act === 'session-new')     { APP.sessions.editing = { status: 'Planned' }; go('sessions'); return; }
+      if (act === 'session-save')    { submitSession(); return; }
+      if (act === 'session-cancel')  { APP.sessions.editing = null; go('sessions'); return; }
+      if (act === 'manual-add')      { manualAdd(); return; }
+      if (act === 'export-class')    { exportClassList(); return; }
     }
     el = el.parentNode;
   }
@@ -834,8 +1337,34 @@ function start() {
 
   $('langBtn').addEventListener('click', toggleLanguage);
 
-  // A brand new user with no record lands on the registration screen.
-  APP.view = (APP.boot && APP.boot.ok && !APP.boot.participant) ? 'register' : 'home';
+  // A scanned QR code arrives as ...exec?p=checkin&s=...&c=...
+  var dl = APP.boot ? APP.boot.deeplink : null;
+  if (dl && dl.page === 'checkin' && APP.boot.ok) {
+    if (APP.boot.participant) {
+      // Known participant: check them in straight away, no tapping needed.
+      APP.view = 'checkin';
+      APP.checkin.picked = dl.session_id;
+      renderChrome();
+      render();
+      if (dl.code) { submitCheckin(dl.session_id, dl.code); }
+      return;
+    }
+    // Not registered yet: register first, then finish the check-in for them.
+    APP.checkin.pending = dl;
+    APP.view = 'register';
+    renderChrome();
+    render();
+    toast(t('checkin_register_first'));
+    return;
+  }
+
+  // A brand new member of staff with no record lands on the registration
+  // screen. Facilitators and Admins are not pushed there: they are running the
+  // programme, and may never attend as participants. The home screen still
+  // offers them a registration button if they do want to attend.
+  var isStaff = !!(APP.boot && (APP.boot.can_facilitate || APP.boot.role === 'Admin'));
+  APP.view = (APP.boot && APP.boot.ok && !APP.boot.participant && !isStaff)
+    ? 'register' : 'home';
 
   renderChrome();
   render();
