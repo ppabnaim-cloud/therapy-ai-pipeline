@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<!--
+  Index.html — the single page the browser loads.
+  It contains no text of its own: every word comes from the Labels sheet, so a
+  translation can be changed without touching any file.
+  The three empty boxes (#nav, #view, #toast) are filled in by ClientJs.html.
+-->
+<html lang="ms">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <?!= include('Styles') ?>
+  </head>
+
+  <body>
+    <!-- Top bar: programme title, and the Bahasa Melayu / English switch -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-title" id="appTitle">&nbsp;</div>
+          <div class="brand-sub" id="appSubtitle">&nbsp;</div>
+        </div>
+        <button type="button" id="langBtn" class="lang-btn" aria-label="Language">&nbsp;</button>
+      </div>
+      <nav class="tabs" id="nav" aria-label="Main"></nav>
+    </header>
+
+    <!-- Every screen is drawn into this one container -->
+    <main id="view" class="view">
+      <div class="card"><p class="muted" id="firstLoad">Loading…</p></div>
+    </main>
+
+    <footer class="foot">
+      <div id="footNotice"></div>
+      <div id="footOrg" class="muted small"></div>
+      <div class="muted small" id="footVersion"></div>
+    </footer>
+
+    <!-- Short messages ("Saved successfully") appear here -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- The first batch of data, written into the page by doGet() in Code.gs -->
+    <script>
+      var HTPN_BOOT = <?!= bootJson ?>;
+    </script>
+    <?!= include('ClientJs') ?>
+  </body>
+</html>

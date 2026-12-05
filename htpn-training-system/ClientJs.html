@@ -1,0 +1,849 @@
+<script>
+/* ============================================================================
+   ClientJs.html — everything that happens inside the browser.
+
+   HOW TO READ THIS FILE
+     1. APP            the small amount of state we keep in the page
+     2. helpers        t() for translation, esc() for safety, srv() for calls
+     3. chrome         title bar, tabs, footer
+     4. field engine   one description of each form field, used to draw it,
+                       to read it back and to check it
+     5. screens        home, register, profile, admin, first-run setup
+     6. start-up
+
+   TRANSLATION
+     No English or Malay sentence is written in this file. Every word is
+     fetched with t('some_key') from the Labels sheet. To change wording,
+     edit the Labels sheet, not this file.
+   ========================================================================== */
+
+var APP = {
+  boot : null,
+  lang : 'bm',
+  view : 'home',
+  busy : false,
+  adminTab : 'roles'
+};
+
+/* ==========================================================================
+   2. HELPERS
+   ========================================================================== */
+
+/** Translate one label key into the language currently chosen. */
+function t(key) {
+  var L = (APP.boot && APP.boot.labels) ? APP.boot.labels[key] : null;
+  if (!L) { return key; }                       // missing key shows as the key
+  return (APP.lang === 'en' ? (L.en || L.bm) : (L.bm || L.en)) || key;
+}
+
+/** Make text safe to put inside HTML. Always use this for anything typed in. */
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function $(id) { return document.getElementById(id); }
+
+/** The options of one dropdown list, in the current language. */
+function listOf(name) {
+  var rows = (APP.boot && APP.boot.lists && APP.boot.lists[name]) || [];
+  return rows.map(function (r) {
+    return { value: r.value, label: (APP.lang === 'en' ? (r.en || r.value) : (r.bm || r.value)) };
+  });
+}
+
+/** Turn a stored value (e.g. "Staff Nurse") into its label in this language. */
+function labelFor(listName, value) {
+  var hit = listOf(listName).filter(function (o) { return o.value === value; })[0];
+  return hit ? hit.label : (value || '');
+}
+
+/** A short message at the bottom of the screen. */
+var toastTimer = null;
+function toast(message, isBad) {
+  var box = $('toast');
+  box.textContent = message;
+  box.className = 'toast show' + (isBad ? ' bad' : '');
+  if (toastTimer) { clearTimeout(toastTimer); }
+  toastTimer = setTimeout(function () { box.className = 'toast'; }, isBad ? 7000 : 3500);
+}
+
+/** Call a server function and get a promise back. */
+function srv(fnName, arg) {
+  return new Promise(function (resolve, reject) {
+    var runner = google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(function (err) {
+        reject(err && err.message ? err.message : String(err));
+      });
+    if (arg === undefined) { runner[fnName](); } else { runner[fnName](arg); }
+  });
+}
+
+/** Show the bilingual message for a server error code. */
+function showServerError(res) {
+  var code = (res && res.code) ? res.code : 'E_SERVER';
+  var msg = t('err_' + code);
+  if (msg === 'err_' + code) { msg = t('err_generic') + ' (' + code + ')'; }
+  toast(msg, true);
+  if (res && res.detail) { console.warn(code + ': ' + res.detail); }
+}
+
+/** Marks the fields the server rejected, if it sent a field list. */
+function applyServerFieldErrors(res) {
+  if (!res || !res.detail) { return; }
+  var fields;
+  try { fields = JSON.parse(res.detail); } catch (e) { return; }
+  Object.keys(fields || {}).forEach(function (id) {
+    var wrap = $('fld_' + id);
+    if (!wrap) { return; }
+    wrap.className = wrap.className.replace(/\s*error/g, '') + ' error';
+    var et = $('err_' + id);
+    if (et) { et.textContent = fields[id]; }
+  });
+}
+
+function setBusy(on) {
+  APP.busy = on;
+  var btns = document.querySelectorAll('button.btn');
+  for (var i = 0; i < btns.length; i++) { btns[i].disabled = !!on; }
+}
+
+/* ==========================================================================
+   3. CHROME: title bar, language switch, tabs, footer
+   ========================================================================== */
+
+function renderChrome() {
+  document.documentElement.lang = (APP.lang === 'en' ? 'en' : 'ms');
+  $('appTitle').textContent = t('app_title');
+  $('appSubtitle').textContent = t('app_subtitle');
+  $('langBtn').textContent = t('lang_switch_to');
+  $('footNotice').textContent = t('footer_no_patient_data');
+
+  var cfg = (APP.boot && APP.boot.config) || {};
+  $('footOrg').textContent = [cfg.unit_name, cfg.organisation_name]
+    .filter(function (x) { return !!x; }).join(' · ');
+  $('footVersion').textContent = (APP.boot && APP.boot.email ? APP.boot.email + ' · ' : '') +
+    (APP.boot && APP.boot.role ? APP.boot.role : '') +
+    (cfg.app_version ? ' · ' + cfg.app_version : '');
+
+  renderTabs();
+}
+
+/** Which tabs this user may see depends on their role and whether they have registered. */
+function visibleTabs() {
+  var tabs = [{ id: 'home', label: 'nav_home' }];
+  var registered = !!(APP.boot && APP.boot.participant);
+  if (!registered) { tabs.push({ id: 'register', label: 'nav_register' }); }
+  else { tabs.push({ id: 'profile', label: 'nav_profile' }); }
+  if (APP.boot && APP.boot.role === 'Admin') { tabs.push({ id: 'admin', label: 'nav_admin' }); }
+  return tabs;
+}
+
+function renderTabs() {
+  var tabs = visibleTabs();
+  if (!tabs.some(function (x) { return x.id === APP.view; })) { APP.view = 'home'; }
+  $('nav').innerHTML = tabs.map(function (x) {
+    return '<button type="button" class="tab' + (x.id === APP.view ? ' active' : '') +
+           '" data-go="' + x.id + '">' + esc(t(x.label)) + '</button>';
+  }).join('');
+}
+
+function go(view) {
+  APP.view = view;
+  renderTabs();
+  render();
+  window.scrollTo(0, 0);
+}
+
+function toggleLanguage() {
+  APP.lang = (APP.lang === 'bm') ? 'en' : 'bm';
+  try { localStorage.setItem('htpn_lang', APP.lang); } catch (e) { /* private mode */ }
+  renderChrome();
+  render();
+}
+
+/* ==========================================================================
+   4. FIELD ENGINE
+      One description per field, used three times over: to draw it, to read it
+      back, and to check it. Add a field here and it appears on both the
+      registration and the profile screen.
+   ========================================================================== */
+
+function profileFields() {
+  return [
+    { id: 'full_name', label: 'f_full_name', type: 'text', required: true, max: 120, full: true },
+    { id: 'cadre', label: 'f_cadre', type: 'select', list: 'cadre', required: true },
+    { id: 'cadre_other', label: 'f_cadre_other', type: 'text', max: 80,
+      onlyIf: function (v) { return v.cadre === 'Other (specify)'; } },
+    { id: 'grade', label: 'f_grade', type: 'text', required: true, max: 30, hint: 'f_grade_hint' },
+    { id: 'department', label: 'f_department', type: 'select', list: 'department', required: true },
+    { id: 'unit', label: 'f_unit', type: 'text', max: 80 },
+    { id: 'years_in_service_band', label: 'f_years_in_service_band', type: 'select',
+      list: 'years_band', required: true },
+    { id: 'age_band', label: 'f_age_band', type: 'select', list: 'age_band', required: true },
+    { id: 'gender', label: 'f_gender', type: 'select', list: 'gender', required: true },
+    { id: 'prior_ai_use', label: 'f_prior_ai_use', type: 'select', list: 'prior_ai_use', required: true }
+  ];
+}
+
+function fieldHtml(f, value) {
+  var star = f.required ? ' <span class="req">' + esc(t('required_marker')) + '</span>' : '';
+  var input;
+  if (f.type === 'select') {
+    var opts = ['<option value="">' + esc(t('opt_select')) + '</option>'];
+    listOf(f.list).forEach(function (o) {
+      opts.push('<option value="' + esc(o.value) + '"' +
+        (o.value === value ? ' selected' : '') + '>' + esc(o.label) + '</option>');
+    });
+    input = '<select id="in_' + f.id + '">' + opts.join('') + '</select>';
+  } else {
+    input = '<input type="text" id="in_' + f.id + '" value="' + esc(value || '') + '"' +
+            (f.max ? ' maxlength="' + f.max + '"' : '') + '>';
+  }
+  return '<div class="field' + (f.full ? ' full' : '') + '" id="fld_' + f.id + '">' +
+           '<label for="in_' + f.id + '">' + esc(t(f.label)) + star + '</label>' +
+           input +
+           (f.hint ? '<p class="hint">' + esc(t(f.hint)) + '</p>' : '') +
+           '<div class="err-text" id="err_' + f.id + '"></div>' +
+         '</div>';
+}
+
+function readFields(fields) {
+  var v = {};
+  fields.forEach(function (f) {
+    var el = $('in_' + f.id);
+    v[f.id] = el ? String(el.value || '').trim() : '';
+  });
+  return v;
+}
+
+/** Hides the fields that do not apply (currently only "specify your cadre"). */
+function applyConditionalFields(fields) {
+  var v = readFields(fields);
+  fields.forEach(function (f) {
+    if (!f.onlyIf) { return; }
+    var wrap = $('fld_' + f.id);
+    if (!wrap) { return; }
+    var show = f.onlyIf(v);
+    wrap.style.display = show ? '' : 'none';
+    if (!show) { var el = $('in_' + f.id); if (el) { el.value = ''; } }
+  });
+}
+
+/** Clears the red boxes, then checks required fields in the browser. */
+function validateFields(fields) {
+  var v = readFields(fields);
+  var errors = {};
+  fields.forEach(function (f) {
+    var wrap = $('fld_' + f.id);
+    if (wrap) { wrap.className = wrap.className.replace(/\s*error/g, ''); }
+    if (f.onlyIf && !f.onlyIf(v)) { return; }
+    var needed = f.required || (f.onlyIf && f.onlyIf(v) && f.id === 'cadre_other');
+    if (needed && !v[f.id]) { errors[f.id] = t('err_required'); }
+  });
+  Object.keys(errors).forEach(function (id) {
+    var wrap = $('fld_' + id);
+    if (wrap) { wrap.className += ' error'; }
+    var et = $('err_' + id);
+    if (et) { et.textContent = errors[id]; }
+  });
+  return { values: v, errors: errors, ok: Object.keys(errors).length === 0 };
+}
+
+/* ==========================================================================
+   5. SCREENS
+   ========================================================================== */
+
+function render() {
+  if (!APP.boot) { return; }
+
+  if (APP.boot.ok === false && APP.boot.code === 'E_SETUP') { return renderSetupNeeded(); }
+  if (!APP.boot.email) { return renderBlocked('err_E_NOT_SIGNED_IN'); }
+  if (APP.boot.ok === false) { return renderBlocked('err_' + (APP.boot.code || 'E_SERVER')); }
+  if (APP.boot.domain_ok === false) { return renderBlocked('err_E_DOMAIN'); }
+
+  if (APP.view === 'register') { return renderRegister(); }
+  if (APP.view === 'profile')  { return renderProfile(); }
+  if (APP.view === 'admin')    { return renderAdmin(); }
+  return renderHome();
+}
+
+function renderBlocked(labelKey) {
+  $('view').innerHTML =
+    '<div class="card"><h2>' + esc(t('app_title')) + '</h2>' +
+    '<div class="notice">' + esc(t(labelKey)) + '</div>' +
+    '<p class="muted small">' + esc(APP.boot.email || '') + '</p></div>';
+}
+
+/* ---------- first run: the database does not exist yet -------------------- */
+
+function renderSetupNeeded() {
+  var missing = (APP.boot.missing_sheets || []).join(', ');
+  var html = '<div class="card"><h2>' + esc(t('setup_needed_title')) + '</h2>';
+  if (APP.boot.can_setup) {
+    html += '<p>' + esc(t('setup_needed_admin')) + '</p>' +
+            '<p class="muted small">' + esc(t('sys_missing')) + ': ' +
+              esc(missing) + '</p>' +
+            '<button type="button" class="btn" data-act="runsetup">' +
+              esc(t('admin_btn_setup')) + '</button>';
+  } else {
+    html += '<div class="notice">' + esc(t('err_E_SETUP')) + '</div>';
+  }
+  html += '</div>';
+  $('view').innerHTML = html;
+}
+
+/* ---------- home ---------------------------------------------------------- */
+
+function renderHome() {
+  var p = APP.boot.participant;
+  var html = '';
+
+  if (p) {
+    html += '<div class="card">' +
+      '<h2>' + esc(t('home_hello')) + ', ' + esc(p.full_name.split(' ')[0]) + '</h2>' +
+      '<div class="spacer"></div>' +
+      '<div class="k small muted">' + esc(t('home_your_code')) + '</div>' +
+      '<div class="code-chip">' + esc(p.participant_code) + '</div>' +
+      '<div class="kv">' +
+        kv(t('home_role'), esc(labelFor('role', APP.boot.role))) +
+        kv(t('home_dept'), labelFor('department', p.department)) +
+        kv(t('f_cadre'), labelFor('cadre', p.cadre) + (p.cadre_other ? ' (' + p.cadre_other + ')' : '')) +
+        kv(t('profile_consent_research'), consentPill(p.consent_research)) +
+      '</div>' +
+      '<button type="button" class="btn secondary" data-go="profile">' +
+        esc(t('home_profile_cta')) + '</button>' +
+      '</div>';
+  } else {
+    html += '<div class="card">' +
+      '<h2>' + esc(t('home_hello')) + '</h2>' +
+      '<div class="notice">' + esc(t('home_not_registered')) + '</div>' +
+      '<button type="button" class="btn" data-go="register">' +
+        esc(t('home_register_cta')) + '</button>' +
+      '</div>';
+  }
+
+  html += '<div class="card">' +
+    '<h2>' + esc(t('home_next_modules')) + '</h2>' +
+    '<p class="muted small">' + esc(t('home_next_modules_text')) + '</p>' +
+    '<button type="button" class="btn ghost" data-act="reload-boot">' +
+      esc(t('btn_refresh')) + '</button>' +
+    '</div>';
+
+  $('view').innerHTML = html;
+}
+
+function kv(k, vHtml) {
+  return '<div><div class="k">' + esc(k) + '</div><div class="v">' + vHtml + '</div></div>';
+}
+
+function consentPill(yesNo) {
+  var yes = String(yesNo) === 'Yes';
+  return '<span class="pill ' + (yes ? 'ok' : 'warn') + '">' +
+         esc(labelFor('yes_no', yes ? 'Yes' : 'No')) + '</span>';
+}
+
+/* ---------- registration -------------------------------------------------- */
+
+function renderRegister() {
+  var fields = profileFields();
+  var html =
+    '<div class="card">' +
+      '<h2>' + esc(t('reg_title')) + '</h2>' +
+      '<p class="muted small">' + esc(t('reg_intro')) + '</p>' +
+
+      '<h3>' + esc(t('reg_section_consent')) + '</h3>' +
+      '<div class="notice privacy">' + esc(t('consent_privacy')) + '</div>' +
+      '<div class="consent" id="fld_consent_training">' +
+        '<input type="checkbox" id="in_consent_training">' +
+        '<label class="ctext" for="in_consent_training">' +
+          esc(t('consent_training_label')) + ' <span class="req">' +
+          esc(t('required_marker')) + '</span></label>' +
+      '</div>' +
+      '<div class="consent" id="fld_consent_research">' +
+        '<input type="checkbox" id="in_consent_research">' +
+        '<label class="ctext" for="in_consent_research">' +
+          esc(t('consent_research_label')) + '</label>' +
+      '</div>' +
+      '<p class="hint">' + esc(t('consent_research_note')) + '</p>' +
+      '<p class="hint">' + esc(t('consent_voluntary')) + '</p>' +
+
+      '<h3>' + esc(t('reg_section_identity')) + '</h3>' +
+      '<div class="form-grid">' +
+        '<div class="field full"><label>' + esc(t('f_email')) + '</label>' +
+          '<input type="text" value="' + esc(APP.boot.email) + '" readonly>' +
+          '<p class="hint">' + esc(t('f_email_note')) + '</p></div>' +
+        fieldHtml(fields[0], '') +
+      '</div>' +
+
+      '<h3>' + esc(t('reg_section_work')) + '</h3>' +
+      '<div class="form-grid">' +
+        fieldHtml(fields[1], '') + fieldHtml(fields[2], '') +
+        fieldHtml(fields[3], '') + fieldHtml(fields[4], '') +
+        fieldHtml(fields[5], '') + fieldHtml(fields[6], '') +
+      '</div>' +
+
+      '<h3>' + esc(t('reg_section_background')) + '</h3>' +
+      '<div class="form-grid">' +
+        fieldHtml(fields[7], '') + fieldHtml(fields[8], '') + fieldHtml(fields[9], '') +
+      '</div>' +
+
+      '<div class="btn-row">' +
+        '<button type="button" class="btn" data-act="submit-register">' +
+          esc(t('btn_submit')) + '</button>' +
+        '<button type="button" class="btn ghost" data-go="home">' +
+          esc(t('btn_cancel')) + '</button>' +
+      '</div>' +
+    '</div>';
+
+  $('view').innerHTML = html;
+  wireConditional(fields);
+}
+
+function wireConditional(fields) {
+  applyConditionalFields(fields);
+  var cadre = $('in_cadre');
+  if (cadre) {
+    cadre.addEventListener('change', function () { applyConditionalFields(fields); });
+  }
+}
+
+function submitRegister() {
+  var fields = profileFields();
+  var check = validateFields(fields);
+  var consentTraining = $('in_consent_training').checked;
+  var consentBox = $('fld_consent_training');
+  consentBox.className = 'consent';
+  if (!consentTraining) {
+    consentBox.className = 'consent error';
+    toast(t('err_E_CONSENT_REQUIRED'), true);
+    consentBox.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (!check.ok) {
+    toast(t('err_E_VALIDATION'), true);
+    var first = $('fld_' + Object.keys(check.errors)[0]);
+    if (first) { first.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+  if (!window.confirm(t('confirm_submit'))) { return; }
+
+  var payload = check.values;
+  payload.consent_training = consentTraining;
+  payload.consent_research = $('in_consent_research').checked;
+
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiRegister', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { showServerError(res); applyServerFieldErrors(res); return; }
+    APP.boot.participant = res.data.participant;
+    APP.boot.role = res.data.role;
+    toast(t('msg_registered'));
+    go('home');
+  }).catch(function (err) {
+    setBusy(false);
+    toast(t('err_E_SERVER'), true);
+    console.error(err);
+  });
+}
+
+/* ---------- my profile ---------------------------------------------------- */
+
+function renderProfile() {
+  var p = APP.boot.participant;
+  if (!p) { return go('register'); }
+  var fields = profileFields();
+
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<h2>' + esc(t('profile_title')) + '</h2>' +
+      '<div class="kv">' +
+        kv(t('profile_code'), '<span class="code-chip">' + esc(p.participant_code) + '</span>') +
+        kv(t('f_email'), esc(p.email)) +
+        kv(t('profile_registered_on'), esc(p.registered_on)) +
+      '</div>' +
+      '<p class="hint">' + esc(t('profile_note')) + '</p>' +
+
+      '<h3>' + esc(t('reg_section_work')) + '</h3>' +
+      '<div class="form-grid">' +
+        fieldHtml(fields[0], p.full_name) +
+        fieldHtml(fields[1], p.cadre) + fieldHtml(fields[2], p.cadre_other) +
+        fieldHtml(fields[3], p.grade) + fieldHtml(fields[4], p.department) +
+        fieldHtml(fields[5], p.unit) + fieldHtml(fields[6], p.years_in_service_band) +
+        fieldHtml(fields[7], p.age_band) + fieldHtml(fields[8], p.gender) +
+        fieldHtml(fields[9], p.prior_ai_use) +
+      '</div>' +
+
+      '<h3>' + esc(t('profile_consent_research')) + '</h3>' +
+      '<div class="consent">' +
+        '<input type="checkbox" id="in_consent_research"' +
+          (String(p.consent_research) === 'Yes' ? ' checked' : '') + '>' +
+        '<label class="ctext" for="in_consent_research">' +
+          esc(t('consent_research_label')) + '</label>' +
+      '</div>' +
+      '<p class="hint">' + esc(t('profile_consent_on')) + ': ' + esc(p.consent_timestamp) + '</p>' +
+      '<div class="notice">' + esc(t('profile_withdraw_warning')) + '</div>' +
+
+      '<div class="btn-row">' +
+        '<button type="button" class="btn" data-act="submit-profile">' +
+          esc(t('btn_save')) + '</button>' +
+        '<button type="button" class="btn ghost" data-go="home">' +
+          esc(t('btn_cancel')) + '</button>' +
+      '</div>' +
+    '</div>';
+
+  wireConditional(fields);
+}
+
+function submitProfile() {
+  var fields = profileFields();
+  var check = validateFields(fields);
+  if (!check.ok) {
+    toast(t('err_E_VALIDATION'), true);
+    var first = $('fld_' + Object.keys(check.errors)[0]);
+    if (first) { first.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+  var payload = check.values;
+  payload.consent_training = true;                      // already given at registration
+  payload.consent_research = $('in_consent_research').checked;
+
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiUpdateProfile', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { showServerError(res); applyServerFieldErrors(res); return; }
+    APP.boot.participant = res.data.participant;
+    toast(t('msg_saved'));
+    go('home');
+  }).catch(function (err) {
+    setBusy(false);
+    toast(t('err_E_SERVER'), true);
+    console.error(err);
+  });
+}
+
+/* ---------- admin panel --------------------------------------------------- */
+
+function renderAdmin() {
+  var tabs = [
+    { id: 'roles', label: 'admin_tab_roles' },
+    { id: 'participants', label: 'admin_tab_participants' },
+    { id: 'audit', label: 'admin_tab_audit' },
+    { id: 'quality', label: 'admin_tab_quality' },
+    { id: 'system', label: 'admin_tab_system' }
+  ];
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<h2>' + esc(t('admin_title')) + '</h2>' +
+      '<div class="tabs" style="background:#eef2f5;border-radius:8px;margin:8px 0 4px">' +
+        tabs.map(function (x) {
+          return '<button type="button" class="tab' +
+            (x.id === APP.adminTab ? ' active' : '') + '" data-atab="' + x.id +
+            '" style="color:' + (x.id === APP.adminTab ? '#0b5c7a' : '#5b6670') +
+            ';border-bottom-color:' + (x.id === APP.adminTab ? '#0b5c7a' : 'transparent') + '">' +
+            esc(t(x.label)) + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div id="adminBody"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadAdminTab();
+}
+
+function loadAdminTab() {
+  var body = $('adminBody');
+  body.innerHTML = '<p class="muted">' + esc(t('loading')) + '</p>';
+
+  if (APP.adminTab === 'roles') {
+    srv('apiAdminRoles').then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      body.innerHTML = adminRolesHtml(res.data);
+    });
+  } else if (APP.adminTab === 'participants') {
+    srv('apiAdminParticipants', 500).then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      body.innerHTML = adminParticipantsHtml(res.data);
+    });
+  } else if (APP.adminTab === 'audit') {
+    srv('apiAdminAudit', 100).then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      body.innerHTML = adminAuditHtml(res.data.entries);
+    });
+  } else if (APP.adminTab === 'quality') {
+    srv('apiAdminDataQuality').then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      body.innerHTML = adminQualityHtml(res.data);
+    });
+  } else {
+    srv('apiAdminSystemStatus').then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      body.innerHTML = adminSystemHtml(res.data);
+    });
+  }
+}
+
+function adminRolesHtml(d) {
+  var opts = (d.role_options || []).map(function (r) {
+    return '<option value="' + esc(r) + '">' + esc(labelFor('role', r)) + '</option>';
+  }).join('');
+  var rows = (d.roles || []).map(function (r) {
+    return '<tr>' +
+      '<td>' + esc(r.email) + '</td>' +
+      '<td>' + esc(labelFor('role', r.role)) + '</td>' +
+      '<td class="wrap">' + esc(r.full_name) + '</td>' +
+      '<td><span class="pill ' + (r.active === 'No' ? 'bad' : 'ok') + '">' +
+        esc(labelFor('yes_no', r.active === 'No' ? 'No' : 'Yes')) + '</span></td>' +
+      '<td>' + esc(r.added_on) + '</td>' +
+      '<td class="wrap">' + esc(r.notes) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  return '<p class="hint">' + esc(t('admin_roles_intro')) + '</p>' +
+    '<div class="form-grid">' +
+      '<div class="field"><label>' + esc(t('admin_role_email')) +
+        '</label><input type="text" id="in_role_email" placeholder="nama@moh.gov.my"></div>' +
+      '<div class="field"><label>' + esc(t('admin_role_role')) +
+        '</label><select id="in_role_role">' + opts + '</select></div>' +
+      '<div class="field"><label>' + esc(t('admin_role_name')) +
+        '</label><input type="text" id="in_role_name" maxlength="120"></div>' +
+      '<div class="field"><label>' + esc(t('admin_role_active')) +
+        '</label><select id="in_role_active"><option value="Yes">' +
+        esc(labelFor('yes_no', 'Yes')) + '</option><option value="No">' +
+        esc(labelFor('yes_no', 'No')) + '</option></select></div>' +
+    '</div>' +
+    '<button type="button" class="btn" data-act="save-role">' +
+      esc(t('admin_role_save')) + '</button>' +
+    '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('admin_role_email')) + '</th><th>' + esc(t('admin_role_role')) + '</th>' +
+      '<th>' + esc(t('admin_role_name')) + '</th><th>' + esc(t('admin_role_active')) + '</th>' +
+      '<th>' + esc(t('admin_role_added')) + '</th>' +
+      '<th>' + esc(t('tbl_notes')) + '</th>' +
+    '</tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6" class="muted">' + esc(t('tbl_no_rows')) + '</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function saveRole() {
+  var payload = {
+    email    : String($('in_role_email').value || '').trim(),
+    role     : $('in_role_role').value,
+    full_name: String($('in_role_name').value || '').trim(),
+    active   : $('in_role_active').value !== 'No'
+  };
+  if (!payload.email) { toast(t('err_required'), true); return; }
+  setBusy(true);
+  srv('apiAdminSaveRole', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    toast(t('msg_saved'));
+    loadAdminTab();
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+function adminParticipantsHtml(d) {
+  var rows = (d.rows || []).map(function (p) {
+    return '<tr>' +
+      '<td>' + esc(p.participant_code) + '</td>' +
+      '<td class="wrap">' + esc(p.full_name) + '</td>' +
+      '<td class="wrap">' + esc(p.email) + '</td>' +
+      '<td class="wrap">' + esc(p.cadre) + '</td>' +
+      '<td>' + esc(p.grade) + '</td>' +
+      '<td class="wrap">' + esc(p.department) + '</td>' +
+      '<td class="wrap">' + esc(p.unit) + '</td>' +
+      '<td>' + esc(p.prior_ai_use) + '</td>' +
+      '<td>' + esc(p.consent_training) + '</td>' +
+      '<td>' + esc(p.consent_research) + '</td>' +
+      '<td>' + esc(p.registered_on) + '</td>' +
+    '</tr>';
+  }).join('');
+  return '<div class="notice">' + esc(t('admin_participants_intro')) + '</div>' +
+    '<p class="muted small">' + esc(t('tbl_total')) + ': ' + esc(d.total) + '</p>' +
+    '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('tbl_code')) + '</th><th>' + esc(t('f_full_name')) + '</th>' +
+      '<th>' + esc(t('f_email')) + '</th>' +
+      '<th>' + esc(t('f_cadre')) + '</th><th>' + esc(t('f_grade')) + '</th>' +
+      '<th>' + esc(t('f_department')) + '</th><th>' + esc(t('f_unit')) + '</th>' +
+      '<th>' + esc(t('f_prior_ai_use')) + '</th>' +
+      '<th>' + esc(t('col_consent_training')) + '</th>' +
+      '<th>' + esc(t('col_consent_research')) + '</th>' +
+      '<th>' + esc(t('profile_registered_on')) + '</th>' +
+    '</tr></thead><tbody>' +
+      (rows || '<tr><td colspan="11" class="muted">' + esc(t('tbl_no_rows')) + '</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function adminAuditHtml(entries) {
+  var rows = (entries || []).map(function (e) {
+    return '<tr>' +
+      '<td>' + esc(e.timestamp) + '</td>' +
+      '<td class="wrap">' + esc(e.user_email) + '</td>' +
+      '<td>' + esc(e.action) + '</td>' +
+      '<td>' + esc(e.sheet) + '</td>' +
+      '<td>' + esc(e.record_id) + '</td>' +
+      '<td class="wrap">' + esc(e.details) + '</td>' +
+    '</tr>';
+  }).join('');
+  return '<p class="hint">' + esc(t('admin_audit_intro')) + '</p>' +
+    '<button type="button" class="btn ghost" data-act="reload-admin">' +
+      esc(t('btn_refresh')) + '</button>' +
+    '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('tbl_timestamp')) + '</th><th>' + esc(t('tbl_user')) + '</th>' +
+      '<th>' + esc(t('tbl_action')) + '</th><th>' + esc(t('tbl_sheet')) + '</th>' +
+      '<th>' + esc(t('tbl_record')) + '</th><th>' + esc(t('tbl_details')) + '</th>' +
+    '</tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6" class="muted">' + esc(t('tbl_no_rows')) + '</td></tr>') +
+    '</tbody></table></div>';
+}
+
+function adminQualityHtml(d) {
+  var blocks = (d.checks || []).map(function (c) {
+    var n = (c.items || []).length;
+    return '<div style="margin:10px 0">' +
+      '<span class="pill ' + (n ? 'bad' : 'ok') + '">' + n + '</span> ' +
+      '<strong>' + esc(t(c.key)) + '</strong>' +
+      (n ? '<div class="muted small" style="margin-top:4px">' +
+            esc(c.items.slice(0, 25).join(' · ')) +
+            (n > 25 ? ' …' : '') + '</div>' : '') +
+    '</div>';
+  }).join('');
+  var clean = (d.checks || []).every(function (c) { return (c.items || []).length === 0; });
+  return '<p class="hint">' + esc(t('admin_quality_intro')) + '</p>' +
+    '<p class="muted small">' + esc(t('tbl_total')) + ': ' +
+      esc(d.participants_total) + '</p>' +
+    (clean ? '<div class="notice privacy">' + esc(t('dq_all_clear')) + '</div>' : '') +
+    blocks +
+    '<button type="button" class="btn ghost" data-act="reload-admin">' +
+      esc(t('btn_refresh')) + '</button>';
+}
+
+function adminSystemHtml(d) {
+  var rows = (d.sheets || []).map(function (s) {
+    return '<tr>' +
+      '<td>' + esc(s.name) + '</td>' +
+      '<td><span class="pill ' + (s.exists ? 'ok' : 'bad') + '">' +
+        esc(s.exists ? t('sys_ok') : t('sys_missing_short')) + '</span></td>' +
+      '<td>' + esc(s.rows) + '</td>' +
+      '<td>' + esc(s.columns) + '</td>' +
+      '<td class="wrap">' + esc(s.note) + '</td>' +
+    '</tr>';
+  }).join('');
+  return '<p class="hint">' + esc(t('admin_system_intro')) + '</p>' +
+    '<div class="kv">' +
+      kv(t('sys_spreadsheet'), esc(d.spreadsheet_name)) +
+      kv(t('sys_timezone'), esc(d.time_zone)) +
+      kv(t('sys_version'), esc(d.setup_version) + ' / ' + esc(d.code_version)) +
+      kv(t('sys_owner'), esc(d.owner_email)) +
+      kv(t('sys_you'), esc(d.you) + ' (' + esc(d.your_role) + ')') +
+      kv(t('sys_target'), esc(Math.round(d.target_pct * 100)) + '%') +
+      kv(t('sys_domain'), esc(d.allowed_domain)) +
+      kv(t('sys_labels_lists'), esc(d.label_count) + ' / ' + esc(d.list_count)) +
+    '</div>' +
+    '<div class="btn-row">' +
+      '<button type="button" class="btn secondary" data-act="runsetup">' +
+        esc(t('admin_btn_setup')) + '</button>' +
+      '<button type="button" class="btn secondary" data-act="refreshval">' +
+        esc(t('admin_btn_validation')) + '</button>' +
+    '</div>' +
+    '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('tbl_sheet')) + '</th><th>' + esc(t('tbl_status')) + '</th>' +
+      '<th>' + esc(t('tbl_rows')) + '</th><th>' + esc(t('tbl_cols')) + '</th>' +
+      '<th>' + esc(t('tbl_purpose')) + '</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+/**
+ * Re-reads everything from the server: your role, your record, the labels and
+ * the lists. Use it after an Admin has granted you a role, or after someone has
+ * edited the Labels or Lists sheet, instead of reloading the whole page.
+ */
+function reloadBootstrap() {
+  setBusy(true);
+  toast(t('loading'));
+  srv('apiBootstrap').then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.boot = res.data;
+    renderChrome();
+    render();
+    toast(t('msg_saved'));
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+function runSetupFromApp() {
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiAdminRunSetup').then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.boot = res.data.bootstrap;
+    toast(t('msg_saved') + ' (' + (res.data.report || []).length + ')');
+    console.log((res.data.report || []).join('\n'));
+    renderChrome();
+    go(APP.boot.participant ? 'home' : (APP.boot.role === 'Admin' ? 'admin' : 'home'));
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+function refreshValidationFromApp() {
+  setBusy(true);
+  srv('apiAdminRefreshValidation').then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showServerError(res); }
+    toast((res.data.report || []).join(' '));
+  }).catch(function (e) { setBusy(false); toast(t('err_E_SERVER'), true); console.error(e); });
+}
+
+/* ==========================================================================
+   6. START-UP AND ONE CENTRAL CLICK HANDLER
+      Every button carries data-go (change screen), data-act (do something) or
+      data-atab (change admin tab). One listener handles them all, so no
+      button needs its own inline onclick.
+   ========================================================================== */
+
+document.addEventListener('click', function (ev) {
+  var el = ev.target;
+  while (el && el !== document.body) {
+    if (el.getAttribute) {
+      var goTo = el.getAttribute('data-go');
+      var act  = el.getAttribute('data-act');
+      var atab = el.getAttribute('data-atab');
+      if (goTo) { go(goTo); return; }
+      if (atab) { APP.adminTab = atab; renderAdmin(); return; }
+      if (act === 'submit-register') { submitRegister(); return; }
+      if (act === 'submit-profile')  { submitProfile(); return; }
+      if (act === 'save-role')       { saveRole(); return; }
+      if (act === 'reload-admin')    { loadAdminTab(); return; }
+      if (act === 'reload-boot')     { reloadBootstrap(); return; }
+      if (act === 'runsetup')        { runSetupFromApp(); return; }
+      if (act === 'refreshval')      { refreshValidationFromApp(); return; }
+    }
+    el = el.parentNode;
+  }
+});
+
+function start() {
+  APP.boot = HTPN_BOOT;
+
+  var preferred = null;
+  try { preferred = localStorage.getItem('htpn_lang'); } catch (e) { preferred = null; }
+  var fromConfig = (APP.boot && APP.boot.config && APP.boot.config.default_language) || 'bm';
+  APP.lang = (preferred === 'en' || preferred === 'bm') ? preferred
+           : (fromConfig === 'en' ? 'en' : 'bm');
+
+  $('langBtn').addEventListener('click', toggleLanguage);
+
+  // A brand new user with no record lands on the registration screen.
+  APP.view = (APP.boot && APP.boot.ok && !APP.boot.participant) ? 'register' : 'home';
+
+  renderChrome();
+  render();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start);
+} else {
+  start();
+}
+</script>
