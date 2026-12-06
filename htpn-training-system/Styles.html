@@ -56,6 +56,13 @@ html, body {
        border-bottom: 3px solid transparent; }
 .tab.active { color: #fff; border-bottom-color: #ffd54f; }
 
+/* On a narrow phone the tab bar must not need a sideways swipe to reach the
+   last tab: a tab nobody can see is a tab nobody uses. The labels are short
+   (they live in the Labels sheet, keys nav_*), and the padding tightens here. */
+@media (max-width: 430px) {
+  .tab { padding: 0 10px; font-size: 13px; }
+}
+
 /* ---------- layout ------------------------------------------------------- */
 .view { padding: 12px 12px 24px; max-width: 980px; margin: 0 auto; }
 .card { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius);
@@ -73,7 +80,11 @@ html, body {
 .field { margin: 0 0 14px; }
 .field > label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 5px; }
 .req { color: var(--bad); }
-input[type=text], input[type=email], select, textarea {
+/* Every text-like box gets the same shape. url, number and date were added
+   in Stage 4: without them the output register's link, baseline and
+   deployment-date boxes rendered as narrow browser defaults. */
+input[type=text], input[type=email], input[type=url], input[type=number],
+input[type=date], select, textarea {
   width: 100%; min-height: var(--tap); padding: 10px 12px; font-size: 16px;
   font-family: inherit; color: var(--ink); background: var(--white);
   border: 1px solid #b9c2c9; border-radius: 8px;
@@ -85,6 +96,14 @@ select { appearance: none; -webkit-appearance: none;
          background-size: 6px 6px, 6px 6px; background-repeat: no-repeat; padding-right: 36px; }
 input:focus, select:focus, textarea:focus { outline: 3px solid #9ecbdc; border-color: var(--teal); }
 input[readonly] { background: #eef1f3; color: var(--muted); }
+/* A disabled box must LOOK disabled. The frozen baseline fields on the output
+   form rely on this: the browser's own greying is too faint to see against
+   the white card, and a field that looks editable but is not is a trap. */
+input:disabled, select:disabled, textarea:disabled {
+  background: #eef1f3; color: #5b6670; border-style: dashed; cursor: not-allowed;
+  -webkit-text-fill-color: #5b6670;      /* iOS Safari ignores `color` here */
+  opacity: 1;                            /* and otherwise fades it to nothing */
+}
 .field.error input, .field.error select { border-color: var(--bad); background: #fff6f5; }
 .err-text { color: var(--bad); font-size: 12.5px; margin-top: 4px; display: none; }
 .field.error .err-text { display: block; }
@@ -230,6 +249,26 @@ tr:last-child td { border-bottom: 0; }
 .result-block { background: var(--teal-pale); border: 1px solid #bcd7e2;
                 border-radius: 8px; padding: 12px; margin: 10px 0; }
 .notice.warn { background: #fff4f2; border-color: #f0b9ae; }
+
+/* ---------- Stage 4: rating scales, feedback and the output register ---- */
+
+/* A 1-5 or 0-10 scale. Wraps on a phone rather than scrolling sideways, and
+   every point is a full tap target: these are answered standing in a corridor. */
+.scale { display: flex; flex-wrap: wrap; gap: 6px; }
+.scale-item { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line);
+              border-radius: 8px; padding: 10px 12px; cursor: pointer; font-size: 14px;
+              flex: 1 1 140px; }
+.scale-item input[type=radio] { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; }
+.scale.nps .scale-item { flex: 0 0 auto; min-width: 56px; justify-content: center; }
+.scale.nps .scale-item span { font-weight: 600; }
+
+/* A free-text comment on the facilitator's summary. */
+.quote { border-left: 3px solid var(--teal); background: #f7fafb; border-radius: 0 8px 8px 0;
+         padding: 10px 12px; margin: 0 0 8px; font-size: 14px; line-height: 1.45; }
+.quote strong { color: var(--muted); font-weight: 600; font-size: 12.5px;
+                display: block; margin-top: 4px; }
+
+.req { color: var(--bad); font-weight: 700; }
 
 /* ---------- wider screens ------------------------------------------------ */
 @media (min-width: 640px) {

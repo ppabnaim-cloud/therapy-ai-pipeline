@@ -17,24 +17,29 @@ with dual consent, pseudonymous participant codes, audit log, lock-protected wri
 | File | Purpose | Lines |
 |---|---|---|
 | `appsscript.json` | Manifest: time zone, OAuth scopes, web app access | 17 |
-| `Code.gs` | Web app entry point, the public API, the Sheet menu | ~270 |
+| `Code.gs` | Web app entry point, the public API, the Sheet menu | ~490 |
 | `Core.gs` | Plumbing: locks, audit, config, labels, lists, table read/write | ~480 |
-| `Setup.gs` | The database definition, one-click setup, seed data, the starter question bank | ~1230 |
-| `Auth.gs` | Role resolution and role maintenance | ~155 |
+| `Setup.gs` | The database definition, one-click setup, seed data, the starter question bank | ~1470 |
+| `Auth.gs` | Role resolution and role maintenance | ~150 |
 | `Participants.gs` | Registration, consent, profile, participant codes | ~280 |
-| `Admin.gs` | Roles, participant list, audit viewer, system status, data quality | ~145 |
-| `Sessions.gs` | Classes, the rotating check-in code, attendance, the class list export | ~765 |
-| `Tests.gs` | The item bank, the pre/post test windows, delivery and scoring | ~690 |
+| `Admin.gs` | Roles, participant list, audit viewer, system status, data quality | ~150 |
+| `Sessions.gs` | Classes, the rotating check-in code, attendance, the class list export | ~760 |
+| `Tests.gs` | The item bank, the pre/post test windows, delivery and scoring | ~930 |
+| `Feedback.gs` | Per-class feedback, and the rules that keep it unattributed | ~260 |
+| `Outputs.gs` | The output register and the baseline rule | ~380 |
+| `Followup.gs` | The 90-day survey, the nightly sweep, the reminder e-mails | ~520 |
 | `Index.html` | The single page the browser loads | 50 |
-| `Styles.html` | The look. Mobile-first CSS | ~255 |
+| `Styles.html` | The look. Mobile-first CSS | ~290 |
 | `QrJs.html` | A QR code encoder written from scratch, so no token leaves the hospital | ~590 |
-| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~1960 |
+| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~2540 |
 | `docs/STAGE1_TEST_CHECKLIST.md` | Stage 1 test run with five dummy users | — |
 | `docs/STAGE2_TEST_CHECKLIST.md` | Stage 2 test run with five dummy users | — |
 | `docs/STAGE3_TEST_CHECKLIST.md` | Stage 3 test run with five dummy users | — |
+| `docs/STAGE4_TEST_CHECKLIST.md` | Stage 4 test run with five dummy users | — |
 
 Read the files in this order if you are new: `Code.gs`, `Core.gs`, `Setup.gs`, `Auth.gs`,
-`Participants.gs`, `Admin.gs`, `Sessions.gs`, `Tests.gs`, then the HTML files. `QrJs.html` is the one
+`Participants.gs`, `Admin.gs`, `Sessions.gs`, `Tests.gs`, `Feedback.gs`, `Outputs.gs`,
+`Followup.gs`, then the HTML files. `QrJs.html` is the one
 file you can safely ignore: it is a self-contained implementation of the QR standard and
 contains nothing specific to this programme.
 
@@ -146,6 +151,46 @@ and adds rows to `Labels`, `Lists` and `Config` that are not already there.
    Likert items measure what the paper will claim they measure.
 4. Do this **before** the first pre-test. Once a question has been answered its wording
    and scoring are frozen, for the reason set out in section 3B.
+
+---
+
+### 2.8 Switching on the 90-day follow-up (Stage 4)
+
+The follow-up survey works without e-mail: participants can always reach it from the
+**Maklum / Feedback** tab once it is due. The e-mail is only an invitation, and it ships
+**switched off** so that a test run cannot write to real staff.
+
+Switch it on in two deliberate steps, in this order:
+
+1. **Dry run first.** In the Sheet, **HIO Admin → 90-day follow-up → Run the sweep now**.
+   With `followup_send_enabled` still `FALSE`, this creates the FollowUp rows, marks them
+   `Invited`, and writes one `FOLLOWUP_EMAIL_SIMULATED` row in the AuditLog per person
+   **without sending anything**. Read the AuditLog and satisfy yourself that the list of
+   people is the list you expect.
+2. **Then turn sending on.** Set `followup_send_enabled` to `TRUE` in the Config sheet,
+   and install the daily job with **HIO Admin → 90-day follow-up → Install the daily
+   trigger**. It runs at about 09:00 and is safe to install twice: installing removes any
+   existing copy first, so there is never a second trigger quietly doubling every e-mail.
+
+To stop it: **HIO Admin → 90-day follow-up → Remove the daily trigger**, or set
+`followup_send_enabled` back to `FALSE`, which leaves the sweep running and logging but
+sending nothing.
+
+A Google Workspace account may send roughly 1,500 e-mails a day. `followup_emails_per_run`
+(default 80) caps one night's sending well below that; anything left over is picked up by
+the next night's run, because the sweep decides what to send from each row's stored state,
+not from how long ago it last ran.
+
+**If you are upgrading an existing deployment**, three tab labels were shortened in Stage 4
+so that five tabs fit a phone. `setupSystem()` never overwrites a label you already have,
+so on an upgraded system edit these three rows of the `Labels` sheet by hand, or leave them
+long and accept that the last tab needs a sideways swipe:
+
+| key | old BM | new BM |
+|---|---|---|
+| `nav_checkin` | Daftar Hadir | Hadir |
+| `nav_feedback` | Maklum Balas | Maklum |
+| `nav_outputs` | Hasil Kerja | Hasil |
 
 ---
 
@@ -383,6 +428,112 @@ after that they are frozen.
 
 ---
 
+## 3C. Feedback, outputs and follow-up (Stage 4)
+
+Stage 4 is where the system stops recording attendance and starts recording **whether the
+training changed anything**. Three separate things, deliberately kept apart:
+
+| | Asked when | Answers | Stored in |
+|---|---|---|---|
+| Class feedback | right after each class | how the class went | `Feedback` |
+| Output register | whenever the person builds something | what they built, and its measured effect | `Outputs` |
+| 90-day follow-up | 90 days after the workshop ends | whether they still use it | `FollowUp` |
+
+### Feedback is anonymous to the facilitator, not to the system
+
+Feedback rows carry the participant code, because the research dataset needs to link a
+rating to a person's cadre and their test scores. But the person who taught the class must
+not be able to work out who said what, or honest feedback stops arriving.
+
+So the server applies the rule, not the screen:
+
+- `feedbackForSession_` checks the caller's role. A **facilitator** gets the ratings, the
+  means, the NPS and the comments — with the participant code and the submission time
+  **stripped out on the server**, and the comments **shuffled**, so their order cannot be
+  matched against the attendance list.
+- An **Admin** gets attribution, and the system writes a `VIEW_FEEDBACK_ATTRIBUTED` row in
+  the AuditLog every single time. Looking is allowed; looking unobserved is not.
+- The `FEEDBACK_SUBMIT` audit row records *that* feedback arrived and from whom — never
+  what it said. Otherwise the audit log would become a back door to attributed comments.
+
+One response per person per class, enforced inside the lock. Feedback on a class with no
+attendance record is refused outright.
+
+### The baseline rule
+
+> **A current value cannot be recorded unless a baseline value, its measurement period and
+> the metric were recorded first. Once a current value exists, the baseline is frozen.**
+
+This is the single most important rule in the whole system, and it exists because of how
+AI training programmes are usually evaluated: somebody builds a dashboard, somebody else
+asks "so how much time did it save?", and a number is produced afterwards by recalling what
+things used to be like. That number cannot be defended in a peer-reviewed paper and should
+not be put in front of management either.
+
+The rule is enforced in three places so that no route around it exists:
+
+1. A baseline is **all three parts or none**: the metric, the value before the change, and
+   the period that value covers. Two out of three is refused, because a number with no
+   metric and no period cannot be interpreted by anybody later.
+2. A **current value is refused** unless a complete baseline is already stored, and unless
+   its own measurement period is given.
+3. Once a current value exists, any attempt to change the metric, the baseline value or the
+   baseline period is **refused with the specific fields named**. The screen also greys
+   those boxes out, so nobody types a full revision before finding out. If a baseline is
+   genuinely wrong, the entry is retired and a replacement registered — which leaves both
+   versions in the record, as it should.
+
+`outputs_require_baseline` in Config can switch the rule off. It ships `TRUE`. Switching it
+off is a decision somebody should have to make on purpose, and it is visible in the Admin
+panel.
+
+The impact summary reports **`with_baseline`** and **`with_result`** as two separate
+counts. The gap between them is the honest state of the programme's impact evidence, and it
+is usually wider than anybody expects. The summary also refuses to call a change an
+"improvement": it reports `value_went_up` and `value_went_down`, because whether up is
+better depends entirely on the metric and the system does not know the metric's direction.
+
+### The 90-day follow-up and its sweep
+
+The survey opens 90 days (`followup_days`) after the workshop's **final class ends** — the
+same anchor Stage 3 uses for the post-test, so "finished" means one thing everywhere. It
+closes after 150 days (`followup_close_days`), because an answer given five months later is
+not measuring the same thing.
+
+The nightly sweep does four things in order:
+
+1. Creates a `FollowUp` row for every attendee now due, skipping anyone withdrawn.
+2. Sends the invitation for rows at `Pending` past day 90.
+3. Sends one reminder for rows still at `Invited` past day 97 (`followup_reminder_days`).
+4. Marks anything past day 150 `Closed`.
+
+**The row is written before the e-mail is counted as done, and each write is its own small
+transaction.** If the script dies half way through — Apps Script enforces a six-minute
+limit — the rows already handled carry their new state, and the next run picks up exactly
+where it stopped. A crash can therefore lose an e-mail, but it cannot send one twice, and
+losing one matters far less: the reminder catches it, and the survey is reachable from the
+app regardless.
+
+A delivery failure never stops the sweep. The row is marked `Failed` and the run continues
+to the other eighty people.
+
+### Hours saved is reported as a median, and labelled a self-report
+
+`hours_saved_per_week_self_report` is the weakest number in the dataset. The system treats
+it accordingly:
+
+- it is **stored exactly as given**, with no rounding or adjustment;
+- it is **summarised as a median, never a mean**, so that one person claiming forty hours a
+  week cannot carry the figure — with three answers of 2, 3 and 40, the median reads 3 while
+  the mean would read 15;
+- it is reported with its `n`, and the words "self-report" appear beside it on every screen
+  that shows it;
+- values above 60 hours a week are refused outright, in both the app and the Sheet.
+
+Do not put this number in a management report without the sentence that goes with it.
+
+---
+
 ## 4. Deliberate departures from the specification
 
 Each one is additive — nothing specified was removed, and the specified column order is
@@ -407,6 +558,10 @@ preserved by appending new columns at the end of each table.
 | New list | `likert5` | The 5-point scale is shared by every Likert question, so it is seeded once in `Lists` and reworded there rather than repeated in `options_json` on every item. |
 | `TestItems` | editing frozen after first answer | Not specified, and not optional: without it the pre/post comparison can be silently invalidated by a well-meaning edit. |
 | New Config | `posttest_requires_attendance`, `show_test_score`, `likert_points` | The first two are policy decisions HIO should be able to change without a developer; the third lets the scale move from 5 points without touching the scoring code. |
+| `FollowUp` | `due_date`, `invited_at`, `reminded_at`, `invite_status` | The specification describes a 90-day survey with a 97-day reminder but gives nowhere to record whether either was sent. Without these the sweep cannot be made safe to re-run. |
+| `Outputs` | baseline fields enforced rather than merely present | The specified columns allowed a result with no baseline. See the baseline rule in section 3C. |
+| New Config | `followup_send_enabled`, `followup_close_days`, `followup_emails_per_run`, `outputs_require_baseline` | E-mail must ship off so a test run cannot write to real staff; the survey must close eventually; a night's sending must be capped below the Workspace quota; and switching off the baseline rule must be a deliberate, visible act. |
+| Feedback summary | unattributed and shuffled for facilitators, audited for Admins | Not specified. Without it, honest feedback about a facilitator stops arriving once people work out who reads it. |
 
 `grade` is stored as free text rather than a dropdown: MOH grade codes vary by scheme and
 change over time, and an incomplete seeded list would force staff into a wrong value.
@@ -420,8 +575,8 @@ change over time, and an incomplete seeded list would force staff into a wrong v
 | 1 | Sheet setup, Roles, registration with consent, AuditLog, LockService | **Delivered** |
 | 2 | Sessions, rotating QR check-in, facilitator view | **Delivered** |
 | 3 | Item bank, pre/post tests with timing rules, automatic scoring | **Delivered** |
-| 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up emails | Next |
-| 5 | Admin dashboard and data quality panel | |
+| 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up e-mails | **Delivered** |
+| 5 | Admin dashboard and data quality panel | Next |
 | 6 | Management and research exports, auto-generated data dictionary | |
 
 Stage 1 already seeds the Config keys that Stages 2–4 read
@@ -444,6 +599,11 @@ Stage 1 already seeds the Config keys that Stages 2–4 read
 | Grant Admin or Facilitator | Add a row to `Roles`, or use the Admin panel in the web app. |
 | Check what happened | `AuditLog` sheet, or the Admin panel's *Audit Log* tab. |
 | A column or tab was deleted by accident | **HIO Admin → 1. Create or repair sheets**. Data in other columns is untouched. |
+| Run the follow-up sweep by hand | **HIO Admin → 90-day follow-up → Run the sweep now**. Safe to run twice: it repeats nothing. |
+| Start or stop follow-up e-mails | Set `followup_send_enabled` in `Config`, then install or remove the daily trigger from the same menu. |
+| Change when the follow-up opens, reminds or closes | `followup_days`, `followup_reminder_days`, `followup_close_days` in `Config`. |
+| Allow a result with no baseline | Set `outputs_require_baseline` to `FALSE` in `Config`. Think hard first; section 3C explains why. |
+| See who read attributed feedback | `AuditLog`, action `VIEW_FEEDBACK_ATTRIBUTED`. |
 | See who you are to the system | **HIO Admin → Show my role**. |
 
 The `Labels`, `Lists` and `Config` tables are cached for 60 seconds. If an edit does not
@@ -456,6 +616,10 @@ appear, wait a minute or press **Refresh lists and validation**.
 Everything below was run by machine before delivery. It is not a substitute for the test
 checklists, which exercise the parts only Google can provide: real authentication, real
 concurrency, real phones, and the Sheet's own dropdown validation.
+
+**226 automated checks pass** across Stages 1–4, plus a cross-reference pass over every
+label key, dropdown list, Config key and server function the browser calls, plus 17
+screens rendered in a real browser with zero console errors.
 
 ### Stage 1 — 63 checks pass
 
@@ -540,6 +704,60 @@ Cache, Properties and Session services, and the HTML was rendered in a real brow
 - no nested lock; a busy lock writes no paper; every write is audited
 - no `Date` object reaches the browser; scoring an empty paper yields blanks not `NaN`;
   a Likert answer outside 1–5 is dropped rather than scored
+
+### Stage 4 — 63 further checks pass
+
+Run against the same simulated Sheet, with a clock the tests move forward so that day 60,
+day 91, day 98, day 99 and day 151 can all be exercised in one run. Among them:
+
+- a complete baseline is accepted; **half a baseline is refused**, naming the missing parts
+- **a current value with no baseline is refused**, and the refusal says why in a sentence a
+  clinician can act on
+- **moving a baseline after a result exists is refused, and the stored baseline is checked
+  afterwards to confirm it did not move**
+- the audit row for an output edit contains `current_value: 12 -> 10` and does *not*
+  contain the baseline
+- an IC number is refused in the team list, in both the dashed and the plain 12-digit form
+- a facilitator's view of feedback carries **no participant code and no submission time**
+  on any comment; an Admin's view does, and writes `VIEW_FEEDBACK_ATTRIBUTED`
+- the `FEEDBACK_SUBMIT` audit rows are checked to contain **none of the comment text**
+- the sweep creates one row per attendee, invites each once, and a second sweep the same
+  day repeats nothing
+- with sending off, four invitations are *simulated* and `SIM.mail.length === 0` is
+  asserted — the suite proves no e-mail left the building
+- with sending on, exactly one e-mail goes out, to the right address, carrying the app link
+  and the reader's own code but nobody else's
+- a simulated delivery failure marks that row `Failed` and the sweep carries on
+- a withdrawn participant is marked `Failed` rather than e-mailed
+- the trigger is installed three times and exactly one trigger exists, set to daily at 09:00
+- hours of 2, 3 and 40 give a median of 3, and the suite asserts the summary reports **no
+  mean at all**
+- the `Feedback` and `FollowUp` sheets are scanned for any column whose name suggests a
+  name, an e-mail or an IC number
+
+### Defects found while building Stage 4, and fixed
+
+Three were found by reading, three by rendering:
+
+1. A blank "is the output still in use?" answer defaulted to the *label* `Not applicable`
+   rather than the stored value `NA`, so **every follow-up submitted without that question
+   answered would have been refused**. The browser pre-selected the same non-existent
+   value, so the default radio appeared unselected.
+2. `Setup.gs` carried **duplicate Sheet-validation rules** for three `FollowUp` columns,
+   and the duplicate set the hours limit to 0–80 while the server enforces 0–60 — a value
+   typed into the Sheet by hand would have passed the Sheet and failed the app. The
+   duplicates are gone and the remaining rule matches the server.
+3. An omitted `baseline_value` or `current_value` was read as the text `"undefined"` and
+   rejected as "must be a number", so a caller that simply left the field out was refused.
+4. *(rendering)* The frozen baseline boxes **were** disabled but did not look disabled:
+   the card's own CSS overrode the browser's greying. Disabled inputs now carry a grey
+   fill, a dashed border and a not-allowed cursor.
+5. *(rendering)* `url`, `number` and `date` inputs were missing from the base input rule,
+   so the output register's link, baseline and deployment-date boxes rendered as narrow
+   browser defaults in the middle of an otherwise full-width form.
+6. *(rendering)* The five-tab bar measured 491 px against a 390 px phone, so **the last tab
+   sat entirely off-screen** behind a sideways swipe. Three Bahasa Melayu tab labels were
+   shortened and the padding tightened below 430 px; the bar now measures exactly 390 px.
 
 ### The QR encoder
 

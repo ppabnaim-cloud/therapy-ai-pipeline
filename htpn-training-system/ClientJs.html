@@ -30,6 +30,10 @@ var APP = {
   tests   : { list: null, results: null },
   paper   : { workshop: '', phase: '', data: null, answers: {}, showGaps: false, done: null },
   items   : { workshop: 'W1', list: null, editing: null },
+  // Stage 4 working state
+  fb      : { sessions: null, editing: null, done: false },
+  fu      : { list: null, editing: null, done: false },
+  outputs : { list: null, editing: null, is_staff: false, require_baseline: true },
   run     : { id: '', data: null, offset: 0, lastCode: '', poll: null, tick: null }
 };
 
@@ -148,7 +152,11 @@ function visibleTabs() {
   } else {
     tabs.push({ id: 'checkin', label: 'nav_checkin' });
     tabs.push({ id: 'tests', label: 'nav_tests' });
-    tabs.push({ id: 'profile', label: 'nav_profile' });
+    tabs.push({ id: 'feedback', label: 'nav_feedback' });
+    tabs.push({ id: 'outputs', label: 'nav_outputs' });
+    // Profile deliberately has no tab of its own from Stage 4 onwards: six
+    // tabs do not fit on a phone, and the home screen already links to it.
+    // It stays a legal screen through SUBVIEWS below.
   }
   if (APP.boot && APP.boot.can_facilitate) { tabs.push({ id: 'sessions', label: 'nav_sessions' }); }
   if (APP.boot && APP.boot.role === 'Admin') { tabs.push({ id: 'admin', label: 'nav_admin' }); }
@@ -161,7 +169,7 @@ function visibleTabs() {
  * tab of its own. It must still count as a legal screen, and it keeps its
  * parent tab highlighted. Add a row here if a later stage adds such a screen.
  */
-var SUBVIEWS = { run: 'sessions', paper: 'tests' };
+var SUBVIEWS = { run: 'sessions', paper: 'tests', profile: 'home' };
 
 function renderTabs() {
   var tabs = visibleTabs();
@@ -305,6 +313,8 @@ function render() {
   if (APP.view === 'run')      { return renderRun(); }
   if (APP.view === 'tests')    { return renderTests(); }
   if (APP.view === 'paper')    { return renderPaper(); }
+  if (APP.view === 'feedback') { return renderFeedback(); }
+  if (APP.view === 'outputs')  { return renderOutputs(); }
   if (APP.view === 'admin')    { return renderAdmin(); }
   return renderHome();
 }
@@ -872,8 +882,15 @@ function renderRun() {
     '<div class="card">' +
       '<h3 style="margin-top:0">' + esc(t('run_live')) + ' <span id="runCount" class="pill ok">0</span></h3>' +
       '<div id="runList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3 style="margin-top:0">' + esc(t('fb_summary')) + '</h3>' +
+      '<div id="fbSummary"><p class="muted">' + esc(t('loading')) + '</p></div>' +
     '</div>';
   loadLive(true);
+  // Fetched once, not on the polling loop: feedback arrives after the class,
+  // not during it, and there is no reason to ask for it every ten seconds.
+  loadFeedbackSummary(APP.run.id);
 }
 
 function loadLive(first) {
@@ -1031,6 +1048,7 @@ function renderAdmin() {
     { id: 'roles', label: 'admin_tab_roles' },
     { id: 'participants', label: 'admin_tab_participants' },
     { id: 'items', label: 'atab_items' },
+    { id: 'followup', label: 'atab_followup' },
     { id: 'audit', label: 'admin_tab_audit' },
     { id: 'quality', label: 'admin_tab_quality' },
     { id: 'system', label: 'admin_tab_system' }
@@ -1070,6 +1088,9 @@ function loadAdminTab() {
     if (APP.items.editing) { return renderItemForm(); }
     body.innerHTML = adminItemsHtml();
     loadItemBank();
+  } else if (APP.adminTab === 'followup') {
+    body.innerHTML = adminFollowUpHtml();
+    loadAdminFollowUp();
   } else if (APP.adminTab === 'audit') {
     srv('apiAdminAudit', 100).then(function (res) {
       if (!res || !res.ok) { return showServerError(res); }
@@ -1858,6 +1879,531 @@ function loadTestProgress() {
 }
 
 /* ==========================================================================
+   STAGE 4a. FEEDBACK AND THE 90-DAY FOLLOW-UP (the participant's screen)
+   Both live on one tab: they are the same question asked twice, once on the
+   day and once three months later.
+   ========================================================================== */
+
+function renderFeedback() {
+  if (APP.fb.editing) { return renderFeedbackForm(); }
+  if (APP.fu.editing) { return renderFollowUpForm(); }
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<h2>' + esc(t('fb_title')) + '</h2>' +
+      '<p class="muted small">' + esc(t('fb_intro')) + '</p>' +
+      '<div class="notice privacy">' + esc(t('fb_privacy')) + '</div>' +
+      '<div id="fbList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h2>' + esc(t('fu_title')) + '</h2>' +
+      '<p class="muted small">' + esc(t('fu_intro')) + '</p>' +
+      '<div id="fuList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadFeedbackList();
+  loadFollowUpList();
+}
+
+function loadFeedbackList() {
+  srv('apiMyFeedback').then(function (res) {
+    var box = $('fbList');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.fb.sessions = res.data.sessions || [];
+    if (!APP.fb.sessions.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('fb_none')) + '</p>';
+      return;
+    }
+    box.innerHTML = APP.fb.sessions.map(function (x) {
+      return '<div class="phase-row">' +
+        '<div class="phase-main">' +
+          '<div class="phase-name">' + esc(labelFor('workshop', x.workshop)) + '</div>' +
+          '<div class="muted small">' + esc(x.date + ' · ' + x.start_time +
+            '-' + x.end_time + ' · ' + x.venue) + '</div>' +
+          (x.feedback_given
+            ? '<div class="muted small"><span class="pill ok">' +
+                esc(t('fb_done_on')) + '</span> ' + esc(x.feedback_given) + '</div>'
+            : '') +
+        '</div>' +
+        (x.feedback_given ? '' :
+          '<button type="button" class="btn" data-fb="' + esc(x.session_id) + '">' +
+            esc(t('fb_give')) + '</button>') +
+        '</div>';
+    }).join('');
+  });
+}
+
+function renderFeedbackForm() {
+  var sid = APP.fb.editing;
+  var sess = (APP.fb.sessions || []).filter(function (x) {
+    return x.session_id === sid;
+  })[0] || {};
+
+  function ratingRow(id, labelKey) {
+    return '<div class="field"><label class="lbl">' + esc(t(labelKey)) +
+      ' <span class="req">*</span></label>' +
+      '<div class="scale">' +
+        listOf('rating5').map(function (o) {
+          return '<label class="scale-item"><input type="radio" name="' + id +
+            '" value="' + esc(o.value) + '"><span>' + esc(o.label) + '</span></label>';
+        }).join('') +
+      '</div></div>';
+  }
+
+  $('view').innerHTML = '<div class="card">' +
+    '<button type="button" class="btn ghost" data-act="fb-cancel">' +
+      esc(t('btn_cancel')) + '</button>' +
+    '<h2>' + esc(t('fb_title')) + '</h2>' +
+    '<div class="muted small">' + esc(labelFor('workshop', sess.workshop || '') +
+      ' · ' + (sess.date || '')) + '</div>' +
+    '<div class="notice privacy">' + esc(t('fb_privacy')) + '</div>' +
+    ratingRow('fb_overall', 'fb_overall') +
+    ratingRow('fb_relevance', 'fb_relevance') +
+    ratingRow('fb_facilitator', 'fb_facilitator') +
+    '<div class="field"><label class="lbl">' + esc(t('fb_pace')) +
+      ' <span class="req">*</span></label><div class="scale">' +
+      listOf('pace').map(function (o) {
+        return '<label class="scale-item"><input type="radio" name="fb_pace" value="' +
+          esc(o.value) + '"><span>' + esc(o.label) + '</span></label>';
+      }).join('') + '</div></div>' +
+    '<div class="field"><label class="lbl">' + esc(t('fb_nps')) +
+      ' <span class="req">*</span></label><div class="scale nps">' +
+      listOf('nps').map(function (o) {
+        return '<label class="scale-item"><input type="radio" name="fb_nps" value="' +
+          esc(o.value) + '"><span>' + esc(o.label) + '</span></label>';
+      }).join('') + '</div></div>' +
+    '<div class="field"><label class="lbl" for="fb_useful">' + esc(t('fb_most_useful')) +
+      ' <span class="muted small">(' + esc(t('fb_optional')) + ')</span></label>' +
+      '<textarea id="fb_useful" rows="3" maxlength="1000"></textarea></div>' +
+    '<div class="field"><label class="lbl" for="fb_improve">' + esc(t('fb_improve')) +
+      ' <span class="muted small">(' + esc(t('fb_optional')) + ')</span></label>' +
+      '<textarea id="fb_improve" rows="3" maxlength="1000"></textarea></div>' +
+    '<div id="fbErrors"></div>' +
+    '<button type="button" class="btn" data-act="fb-save">' + esc(t('btn_submit')) +
+      '</button>' +
+    '</div>';
+}
+
+function radioValue(name) {
+  var picked = document.querySelector('input[name="' + name + '"]:checked');
+  return picked ? picked.value : '';
+}
+
+function submitFeedbackForm() {
+  var payload = {
+    session_id: APP.fb.editing,
+    overall_rating: radioValue('fb_overall'),
+    relevance: radioValue('fb_relevance'),
+    facilitator: radioValue('fb_facilitator'),
+    pace: radioValue('fb_pace'),
+    nps: radioValue('fb_nps'),
+    most_useful: $('fb_useful').value,
+    improve: $('fb_improve').value
+  };
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiSubmitFeedback', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showFieldErrors(res, 'fbErrors'); }
+    APP.fb.editing = null;
+    toast(t('fb_thanks'));
+    renderFeedback();
+  }).catch(function (e) {
+    setBusy(false); toast(t('err_E_SERVER'), true); console.error(e);
+  });
+}
+
+/** Shows the per-field messages a validation failure came back with. */
+function showFieldErrors(res, boxId) {
+  showServerError(res);
+  var fields = {};
+  try { fields = JSON.parse((res && res.detail) || '{}'); } catch (e) { fields = {}; }
+  var box = $(boxId);
+  if (!box) { return; }
+  box.innerHTML = Object.keys(fields).map(function (k) {
+    return '<div class="notice warn">' + esc(fields[k]) + '</div>';
+  }).join('');
+  if (Object.keys(fields).length && box.scrollIntoView) {
+    box.scrollIntoView({ block: 'center' });
+  }
+}
+
+/* ---------- the 90-day follow-up ----------------------------------------- */
+
+function loadFollowUpList() {
+  srv('apiMyFollowUps').then(function (res) {
+    var box = $('fuList');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.fu.list = res.data.followups || [];
+    if (!APP.fu.list.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('fu_none')) + '</p>';
+      return;
+    }
+    box.innerHTML = APP.fu.list.map(function (f) {
+      var detail = f.state === 'not_due' ? t('fu_due_on') + ': ' + f.due_on
+                 : f.state === 'open'    ? t('fu_closes_on') + ': ' + f.closes_on
+                 : f.state === 'done'    ? t('tests_submitted_on') + ': ' + f.submitted_at
+                 : t('fu_closes_on') + ': ' + f.closes_on;
+      return '<div class="phase-row">' +
+        '<div class="phase-main">' +
+          '<div class="phase-name">' + esc(labelFor('workshop', f.workshop)) + '</div>' +
+          '<div class="muted small"><span class="pill ' +
+            (f.state === 'open' || f.state === 'done' ? 'ok' : 'warn') + '">' +
+            esc(t('fu_state_' + f.state)) + '</span> ' +
+            esc(t('fu_completed_on') + ': ' + f.completed_on) + '</div>' +
+          '<div class="muted small">' + esc(detail) + '</div>' +
+        '</div>' +
+        (f.state === 'open'
+          ? '<button type="button" class="btn" data-fu="' + esc(f.workshop) + '">' +
+              esc(t('tests_start')) + '</button>'
+          : '') +
+        '</div>';
+    }).join('');
+  });
+}
+
+function renderFollowUpForm() {
+  var w = APP.fu.editing;
+  $('view').innerHTML = '<div class="card">' +
+    '<button type="button" class="btn ghost" data-act="fu-cancel">' +
+      esc(t('btn_cancel')) + '</button>' +
+    '<h2>' + esc(t('fu_title')) + '</h2>' +
+    '<div class="muted small">' + esc(labelFor('workshop', w)) + '</div>' +
+
+    '<div class="field"><label class="lbl">' + esc(t('fu_still_using')) +
+      ' <span class="req">*</span></label><div class="scale">' +
+      [['Yes', 'yes'], ['No', 'no']].map(function (o) {
+        return '<label class="scale-item"><input type="radio" name="fu_using" value="' +
+          o[0] + '"><span>' + esc(labelFor('yes_no', o[0])) + '</span></label>';
+      }).join('') + '</div></div>' +
+
+    '<div class="field"><label class="lbl" for="fu_uses">' + esc(t('fu_uses')) +
+      '</label><textarea id="fu_uses" rows="3" maxlength="1000"></textarea></div>' +
+
+    '<div class="field"><label class="lbl" for="fu_hours">' + esc(t('fu_hours')) +
+      '</label><input type="number" id="fu_hours" min="0" max="60" step="0.5">' +
+      '<div class="hint">' + esc(t('fu_hours_hint')) + '</div></div>' +
+
+    '<div class="field"><label class="lbl">' + esc(t('fu_output_in_use')) +
+      '</label><div class="scale">' +
+      listOf('yes_no_na').map(function (o) {
+        return '<label class="scale-item"><input type="radio" name="fu_output" value="' +
+          esc(o.value) + '"' + (o.value === 'NA' ? ' checked' : '') +
+          '><span>' + esc(o.label) + '</span></label>';
+      }).join('') + '</div></div>' +
+
+    '<div class="field"><label class="lbl" for="fu_barriers">' + esc(t('fu_barriers')) +
+      ' <span class="muted small">(' + esc(t('fb_optional')) + ')</span></label>' +
+      '<textarea id="fu_barriers" rows="3" maxlength="1000"></textarea></div>' +
+
+    '<div id="fuErrors"></div>' +
+    '<button type="button" class="btn" data-act="fu-save">' + esc(t('btn_submit')) +
+      '</button>' +
+    '</div>';
+}
+
+function submitFollowUpForm() {
+  var payload = {
+    workshop: APP.fu.editing,
+    still_using_ai_weekly: radioValue('fu_using') === 'Yes',
+    uses: $('fu_uses').value,
+    hours_saved_per_week_self_report: $('fu_hours').value,
+    output_still_in_use: radioValue('fu_output'),
+    barriers: $('fu_barriers').value
+  };
+  if (!radioValue('fu_using')) {
+    $('fuErrors').innerHTML = '<div class="notice warn">' +
+      esc(t('fu_still_using')) + '</div>';
+    return;
+  }
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiSubmitFollowUp', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showFieldErrors(res, 'fuErrors'); }
+    APP.fu.editing = null;
+    toast(t('fu_thanks'));
+    renderFeedback();
+  }).catch(function (e) {
+    setBusy(false); toast(t('err_E_SERVER'), true); console.error(e);
+  });
+}
+
+/* ==========================================================================
+   STAGE 4b. THE OUTPUT REGISTER
+   ========================================================================== */
+
+function renderOutputs() {
+  if (APP.outputs.editing) { return renderOutputForm(); }
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<h2>' + esc(t('out_title')) + '</h2>' +
+      '<p class="muted small">' + esc(t('out_intro')) + '</p>' +
+      '<div class="notice">' + esc(t('out_baseline_first')) + '</div>' +
+      '<button type="button" class="btn" data-act="out-new">' +
+        esc(t('out_new')) + '</button>' +
+      '<div id="outList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadOutputs();
+}
+
+function loadOutputs() {
+  srv('apiOutputs').then(function (res) {
+    var box = $('outList');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.outputs.list = res.data.outputs || [];
+    APP.outputs.is_staff = !!res.data.is_staff;
+    APP.outputs.require_baseline = !!res.data.require_baseline;
+
+    if (!APP.outputs.list.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('out_none')) + '</p>';
+      return;
+    }
+    box.innerHTML =
+      (APP.outputs.is_staff ? '' :
+        '<p class="muted small">' + esc(t('out_mine_only')) + '</p>') +
+      '<div class="table-wrap"><table><thead><tr>' +
+        '<th>' + esc(t('o_title')) + '</th>' +
+        '<th>' + esc(t('o_type')) + '</th>' +
+        '<th>' + esc(t('o_status')) + '</th>' +
+        '<th>' + esc(t('o_metric')) + '</th>' +
+        '<th>' + esc(t('o_baseline')) + '</th>' +
+        '<th>' + esc(t('o_current')) + '</th>' +
+        '<th></th></tr></thead><tbody>' +
+      APP.outputs.list.map(function (o) {
+        return '<tr>' +
+          '<td style="white-space:normal;max-width:240px">' + esc(o.title) +
+            '<div class="muted small">' + esc(o.output_id + ' · ' +
+              labelFor('workshop', o.workshop)) + '</div></td>' +
+          '<td>' + esc(labelFor('output_type', o.output_type)) + '</td>' +
+          '<td>' + esc(labelFor('output_status', o.status)) + '</td>' +
+          '<td style="white-space:normal;max-width:200px">' +
+            (o.primary_metric ? esc(o.primary_metric)
+              : '<span class="pill warn">' + esc(t('out_no_baseline_yet')) + '</span>') +
+            '</td>' +
+          '<td>' + esc(o.baseline_value) +
+            (o.baseline_frozen ? ' <span class="pill">&#128274;</span>' : '') + '</td>' +
+          '<td>' + esc(o.current_value) + '</td>' +
+          '<td>' + (o.can_edit
+            ? '<button type="button" class="btn-inline" data-editoutput="' +
+                esc(o.output_id) + '">' + esc(t('btn_edit')) + '</button>' : '') +
+            '</td></tr>';
+      }).join('') +
+      '</tbody></table></div>';
+  });
+}
+
+function renderOutputForm() {
+  var o = APP.outputs.editing || {};
+  var isNew = !o.output_id;
+  // Once a result has been recorded the baseline is fixed on the server, so
+  // grey it out here rather than letting somebody type a change and be
+  // refused on save.
+  var lockBaseline = o.baseline_frozen ? ' disabled' : '';
+
+  $('view').innerHTML = '<div class="card">' +
+    '<button type="button" class="btn ghost" data-act="out-cancel">' +
+      esc(t('btn_cancel')) + '</button>' +
+    '<h2>' + esc(isNew ? t('out_new') : (o.output_id || '')) + '</h2>' +
+
+    '<div class="grid2">' +
+      selectField('of_workshop', 'o_workshop', 'workshop', o.workshop || 'W1') +
+      selectField('of_type', 'o_type', 'output_type', o.output_type || '') +
+    '</div>' +
+    '<div class="field"><label class="lbl" for="of_title">' + esc(t('o_title')) +
+      ' <span class="req">*</span></label><input type="text" id="of_title" maxlength="150" value="' +
+      esc(o.title || '') + '"></div>' +
+    '<div class="field"><label class="lbl" for="of_problem">' + esc(t('o_problem')) +
+      ' <span class="req">*</span></label><textarea id="of_problem" rows="3" maxlength="1000">' +
+      esc(o.problem_statement || '') + '</textarea>' +
+      '<div class="hint">' + esc(t('o_problem_hint')) + '</div></div>' +
+    '<div class="field"><label class="lbl" for="of_link">' + esc(t('o_link')) +
+      '</label><input type="url" id="of_link" maxlength="500" value="' +
+      esc(o.link || '') + '"><div class="hint">' + esc(t('o_link_hint')) + '</div></div>' +
+    '<div class="grid2">' +
+      selectField('of_department', 'o_department', 'department', o.department || '') +
+      '<div class="field"><label class="lbl" for="of_team">' + esc(t('o_team')) +
+        '</label><input type="text" id="of_team" maxlength="300" value="' +
+        esc(o.team_members || '') + '"><div class="hint">' + esc(t('o_team_hint')) +
+        '</div></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+      selectField('of_status', 'o_status', 'output_status', o.status || 'Prototype') +
+      '<div class="field"><label class="lbl" for="of_deployed">' + esc(t('o_deployed')) +
+        '</label><input type="date" id="of_deployed" value="' +
+        esc(o.date_deployed || '') + '"></div>' +
+    '</div>' +
+
+    '<h3>' + esc(t('o_measure')) + '</h3>' +
+    (o.baseline_frozen
+      ? '<div class="notice warn">' + esc(t('out_baseline_locked')) + '</div>'
+      : '<div class="notice">' + esc(t('out_baseline_first')) + '</div>') +
+    '<div class="field"><label class="lbl" for="of_metric">' + esc(t('o_metric')) +
+      '</label><input type="text" id="of_metric" maxlength="150" value="' +
+      esc(o.primary_metric || '') + '"' + lockBaseline + '>' +
+      '<div class="hint">' + esc(t('o_metric_hint')) + '</div></div>' +
+    '<div class="grid2">' +
+      '<div class="field"><label class="lbl" for="of_baseline">' + esc(t('o_baseline')) +
+        '</label><input type="number" step="any" id="of_baseline" value="' +
+        esc(o.baseline_value || '') + '"' + lockBaseline + '></div>' +
+      '<div class="field"><label class="lbl" for="of_bperiod">' +
+        esc(t('o_baseline_period')) + '</label><input type="text" id="of_bperiod" ' +
+        'maxlength="80" value="' + esc(o.baseline_period || '') + '"' + lockBaseline +
+        '><div class="hint">' + esc(t('o_baseline_period_hint')) + '</div></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+      '<div class="field"><label class="lbl" for="of_current">' + esc(t('o_current')) +
+        '</label><input type="number" step="any" id="of_current" value="' +
+        esc(o.current_value || '') + '"></div>' +
+      '<div class="field"><label class="lbl" for="of_mperiod">' +
+        esc(t('o_current_period')) + '</label><input type="text" id="of_mperiod" ' +
+        'maxlength="80" value="' + esc(o.measurement_period || '') + '"></div>' +
+    '</div>' +
+
+    '<h3>' + esc(t('o_governance')) + '</h3>' +
+    '<div class="grid2">' +
+      selectField('of_jpict', 'o_jpict', 'gov_status', o.jpict_status || 'Not applicable') +
+      selectField('of_kik', 'o_kik', 'gov_status', o.kik_status || 'Not applicable') +
+      selectField('of_myipo', 'o_myipo', 'gov_status', o.myipo_status || 'Not applicable') +
+    '</div>' +
+
+    '<div id="outErrors"></div>' +
+    '<button type="button" class="btn" data-act="out-save">' + esc(t('btn_save')) +
+      '</button>' +
+    '</div>';
+}
+
+function submitOutput() {
+  var o = APP.outputs.editing || {};
+  var payload = {
+    output_id: o.output_id || '',
+    workshop: $('of_workshop').value,
+    output_type: $('of_type').value,
+    title: $('of_title').value,
+    problem_statement: $('of_problem').value,
+    link: $('of_link').value,
+    department: $('of_department').value,
+    team_members: $('of_team').value,
+    status: $('of_status').value,
+    date_deployed: $('of_deployed').value,
+    primary_metric: $('of_metric').value,
+    baseline_value: $('of_baseline').value,
+    baseline_period: $('of_bperiod').value,
+    current_value: $('of_current').value,
+    measurement_period: $('of_mperiod').value,
+    jpict_status: $('of_jpict').value,
+    kik_status: $('of_kik').value,
+    myipo_status: $('of_myipo').value
+  };
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiOutputSave', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) { return showFieldErrors(res, 'outErrors'); }
+    APP.outputs.editing = null;
+    toast(t('msg_saved'));
+    renderOutputs();
+  }).catch(function (e) {
+    setBusy(false); toast(t('err_E_SERVER'), true); console.error(e);
+  });
+}
+
+/* ==========================================================================
+   STAGE 4c. WHAT STAFF SEE
+   ========================================================================== */
+
+/** The feedback summary, shown under the live check-in screen. */
+function loadFeedbackSummary(sessionId) {
+  srv('apiFeedbackForSession', sessionId).then(function (res) {
+    var box = $('fbSummary');
+    if (!box) { return; }
+    if (!res || !res.ok) { box.innerHTML = ''; return; }
+    var d = res.data;
+    if (!d.responses) {
+      box.innerHTML = '<p class="muted">' + esc(t('fb_no_comments')) + '</p>';
+      return;
+    }
+    function stat(labelKey, value) {
+      return value === null || value === undefined ? '' :
+        kv(t(labelKey), String(value));
+    }
+    box.innerHTML = '<div class="kv">' +
+        kv(t('fb_responses'), d.responses + ' / ' + d.attended) +
+        stat('fb_overall', d.overall_rating) +
+        stat('fb_relevance', d.relevance) +
+        stat('fb_facilitator', d.facilitator) +
+        stat('fb_nps_score', d.nps_score) +
+      '</div>' +
+      (d.comments.length
+        ? '<div class="lbl">' + esc(t('fb_comments')) + '</div>' +
+          (d.attributed ? '' :
+            '<p class="muted small">' + esc(t('fb_anonymous_note')) + '</p>') +
+          d.comments.map(function (c) {
+            return '<div class="quote">' +
+              (c.participant_code
+                ? '<div class="muted small">' + esc(c.participant_code) + '</div>' : '') +
+              (c.most_useful ? '<div><strong>' + esc(t('fb_most_useful')) +
+                '</strong> ' + esc(c.most_useful) + '</div>' : '') +
+              (c.improve ? '<div><strong>' + esc(t('fb_improve')) +
+                '</strong> ' + esc(c.improve) + '</div>' : '') +
+              '</div>';
+          }).join('')
+        : '<p class="muted">' + esc(t('fb_no_comments')) + '</p>');
+  });
+}
+
+/** The Admin tab: the 90-day follow-up and the output register together. */
+function adminFollowUpHtml() {
+  return '<div id="fuAdmin"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+         '<div id="outAdmin"></div>';
+}
+
+function loadAdminFollowUp() {
+  srv('apiFollowUpSummary').then(function (res) {
+    var box = $('fuAdmin');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    var d = res.data;
+    var tr = d.trigger || {};
+    box.innerHTML = '<h3>' + esc(t('fu_admin_title')) + '</h3>' +
+      '<div class="kv">' +
+        kv(t('fu_trigger'), '<span class="pill ' + (tr.installed ? 'ok' : 'warn') + '">' +
+          esc(tr.installed ? t('fu_trigger_on') : t('fu_trigger_off')) + '</span> ' +
+          '<span class="pill ' + (tr.sending_enabled ? 'ok' : 'warn') + '">' +
+          esc(tr.sending_enabled ? t('fu_send_on') : t('fu_send_off')) + '</span>') +
+        kv(t('fu_response_rate'), (d.answered || 0) + ' / ' + (d.rows || 0) +
+          (d.response_rate_pct === null ? '' : ' (' + d.response_rate_pct + '%)')) +
+        kv(t('fu_still_using_pct'), d.still_using_pct === null ? '–'
+          : d.still_using_weekly + ' (' + d.still_using_pct + '%)') +
+        kv(t('fu_hours_median'), d.hours_saved_median === null ? '–'
+          : d.hours_saved_median + ' (n=' + d.hours_saved_n + ')') +
+      '</div>' +
+      '<p class="muted small">' + esc(t('fu_hours_median_note')) + '</p>' +
+      (tr.sending_enabled && tr.installed ? '' :
+        '<div class="notice">' + esc(t('fu_send_note')) + '</div>');
+    loadAdminOutputs();
+  });
+}
+
+function loadAdminOutputs() {
+  srv('apiOutputsSummary').then(function (res) {
+    var box = $('outAdmin');
+    if (!box) { return; }
+    if (!res || !res.ok) { return; }
+    var d = res.data;
+    box.innerHTML = '<h3>' + esc(t('out_summary')) + '</h3>' +
+      '<div class="kv">' +
+        kv(t('out_total'), String(d.total)) +
+        kv(t('out_with_baseline'), String(d.with_baseline)) +
+        kv(t('out_with_result'), String(d.with_result)) +
+        kv(t('out_in_use'), String(d.in_routine_use)) +
+      '</div>' +
+      '<p class="muted small">' + esc(t('out_gap_note')) + '</p>';
+  });
+}
+
+/* ==========================================================================
    6. START-UP AND ONE CENTRAL CLICK HANDLER
       Every button carries data-go (change screen), data-act (do something) or
       data-atab (change admin tab). One listener handles them all, so no
@@ -1876,10 +2422,16 @@ document.addEventListener('click', function (ev) {
       var undo = el.getAttribute('data-undo');
       var paper = el.getAttribute('data-paper');
       var eitem = el.getAttribute('data-edititem');
+      var fbid  = el.getAttribute('data-fb');
+      var fuid  = el.getAttribute('data-fu');
+      var eout  = el.getAttribute('data-editoutput');
       if (goTo) { go(goTo); return; }
       if (atab) {
         APP.adminTab = atab;
         if (atab !== 'items') { APP.items.editing = null; }
+        APP.fb.editing = null;
+        APP.fu.editing = null;
+        APP.outputs.editing = null;
         renderAdmin();
         return;
       }
@@ -1888,6 +2440,15 @@ document.addEventListener('click', function (ev) {
       if (paper) {
         var bits = paper.split('|');
         openPaper(bits[0], bits[1]);
+        return;
+      }
+      if (fbid) { APP.fb.editing = fbid; renderFeedback(); return; }
+      if (fuid) { APP.fu.editing = fuid; renderFeedback(); return; }
+      if (eout) {
+        var hitOut = (APP.outputs.list || []).filter(function (x) {
+          return x.output_id === eout;
+        })[0];
+        if (hitOut) { APP.outputs.editing = hitOut; renderOutputs(); }
         return;
       }
       if (eitem) {
@@ -1920,6 +2481,13 @@ document.addEventListener('click', function (ev) {
       if (act === 'item-new')        { APP.items.editing = { type: 'MCQ', active: true }; renderItemForm(); return; }
       if (act === 'item-save')       { submitItem(); return; }
       if (act === 'item-cancel')     { APP.items.editing = null; renderAdmin(); return; }
+      if (act === 'fb-save')         { submitFeedbackForm(); return; }
+      if (act === 'fb-cancel')       { APP.fb.editing = null; renderFeedback(); return; }
+      if (act === 'fu-save')         { submitFollowUpForm(); return; }
+      if (act === 'fu-cancel')       { APP.fu.editing = null; renderFeedback(); return; }
+      if (act === 'out-new')         { APP.outputs.editing = { status: 'Prototype' }; renderOutputs(); return; }
+      if (act === 'out-save')        { submitOutput(); return; }
+      if (act === 'out-cancel')      { APP.outputs.editing = null; renderOutputs(); return; }
     }
     el = el.parentNode;
   }

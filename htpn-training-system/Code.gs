@@ -286,6 +286,75 @@ function apiTestProgress(workshop) {
   });
 }
 
+/* --- Stage 4: feedback, outputs and the 90-day follow-up ------------------- */
+
+/** The classes this person attended, and whether they have commented. */
+function apiMyFeedback() {
+  return apiCall_('apiMyFeedback', function (ctx) {
+    return ok_(myFeedbackList_(ctx));
+  });
+}
+
+function apiSubmitFeedback(payload) {
+  return apiCall_('apiSubmitFeedback', function (ctx) {
+    var res = submitFeedback_(ctx, payload || {});
+    if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
+    return ok_(res);
+  });
+}
+
+/**
+ * The feedback summary for one class. A Facilitator gets the averages and
+ * unattributed comments; only an Admin sees who wrote what.
+ */
+function apiFeedbackForSession(sessionId) {
+  return apiCall_('apiFeedbackForSession', function (ctx) {
+    return ok_(feedbackForSession_(ctx, sessionId));
+  });
+}
+
+/** The output register: your own, or all of them if you are staff. */
+function apiOutputs() {
+  return apiCall_('apiOutputs', function (ctx) {
+    return ok_(listOutputs_(ctx));
+  });
+}
+
+function apiOutputSave(payload) {
+  return apiCall_('apiOutputSave', function (ctx) {
+    var res = saveOutput_(ctx, payload || {});
+    if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
+    return ok_(res);
+  });
+}
+
+function apiOutputsSummary() {
+  return apiCall_('apiOutputsSummary', function (ctx) {
+    return ok_(outputsSummary_(ctx));
+  });
+}
+
+/** Which 90-day surveys this person can answer. */
+function apiMyFollowUps() {
+  return apiCall_('apiMyFollowUps', function (ctx) {
+    return ok_(myFollowUps_(ctx));
+  });
+}
+
+function apiSubmitFollowUp(payload) {
+  return apiCall_('apiSubmitFollowUp', function (ctx) {
+    var res = submitFollowUp_(ctx, payload || {});
+    if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
+    return ok_(res);
+  });
+}
+
+function apiFollowUpSummary() {
+  return apiCall_('apiFollowUpSummary', function (ctx) {
+    return ok_(followUpSummary_(ctx));
+  });
+}
+
 /* --- Admin only ----------------------------------------------------------- */
 
 /** The item bank for one workshop. */
@@ -383,6 +452,13 @@ function onOpen() {
           .addItem('Delete all demo participants', 'deleteDemoParticipants')
           .addSeparator()
           .addItem('Add the starter question bank (drafts)', 'seedStarterItems')
+      )
+      .addSeparator()
+      .addSubMenu(
+        SpreadsheetApp.getUi().createMenu('90-day follow-up')
+          .addItem('Run the follow-up check now', 'menuRunFollowUpSweep_')
+          .addItem('Install the daily check', 'installFollowUpTrigger')
+          .addItem('Stop the daily check', 'removeFollowUpTrigger')
       )
       .addToUi();
   } catch (e) {
