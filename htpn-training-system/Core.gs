@@ -46,7 +46,7 @@ var ROLE = {
 var PROP_DB_ID    = 'HTPN_SPREADSHEET_ID'; // remembers the Sheet id for triggers
 var CACHE_SECONDS = 60;                    // how long Config/Labels/Lists are cached
 var LOCK_WAIT_MS  = 30000;                 // how long a writer waits for the lock
-var SETUP_VERSION = 'stage2-1.0.0';
+var SETUP_VERSION = 'stage3-1.0.0';
 
 /* ========================================================================== */
 /* 1. GETTING AT THE SPREADSHEET                                              */

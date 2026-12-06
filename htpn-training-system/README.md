@@ -19,20 +19,22 @@ with dual consent, pseudonymous participant codes, audit log, lock-protected wri
 | `appsscript.json` | Manifest: time zone, OAuth scopes, web app access | 17 |
 | `Code.gs` | Web app entry point, the public API, the Sheet menu | ~270 |
 | `Core.gs` | Plumbing: locks, audit, config, labels, lists, table read/write | ~480 |
-| `Setup.gs` | The database definition, one-click setup, seed data, demo data | ~940 |
+| `Setup.gs` | The database definition, one-click setup, seed data, the starter question bank | ~1230 |
 | `Auth.gs` | Role resolution and role maintenance | ~155 |
 | `Participants.gs` | Registration, consent, profile, participant codes | ~280 |
 | `Admin.gs` | Roles, participant list, audit viewer, system status, data quality | ~145 |
-| `Sessions.gs` | Classes, the rotating check-in code, attendance, the class list export | ~750 |
+| `Sessions.gs` | Classes, the rotating check-in code, attendance, the class list export | ~765 |
+| `Tests.gs` | The item bank, the pre/post test windows, delivery and scoring | ~690 |
 | `Index.html` | The single page the browser loads | 50 |
-| `Styles.html` | The look. Mobile-first CSS | ~210 |
+| `Styles.html` | The look. Mobile-first CSS | ~255 |
 | `QrJs.html` | A QR code encoder written from scratch, so no token leaves the hospital | ~590 |
-| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~1370 |
+| `ClientJs.html` | All browser behaviour: screens, forms, validation | ~1960 |
 | `docs/STAGE1_TEST_CHECKLIST.md` | Stage 1 test run with five dummy users | — |
 | `docs/STAGE2_TEST_CHECKLIST.md` | Stage 2 test run with five dummy users | — |
+| `docs/STAGE3_TEST_CHECKLIST.md` | Stage 3 test run with five dummy users | — |
 
 Read the files in this order if you are new: `Code.gs`, `Core.gs`, `Setup.gs`, `Auth.gs`,
-`Participants.gs`, `Admin.gs`, `Sessions.gs`, then the HTML files. `QrJs.html` is the one
+`Participants.gs`, `Admin.gs`, `Sessions.gs`, `Tests.gs`, then the HTML files. `QrJs.html` is the one
 file you can safely ignore: it is a self-contained implementation of the QR standard and
 contains nothing specific to this programme.
 
@@ -69,6 +71,7 @@ Do these once. It takes about fifteen minutes.
    | Script | `Participants` | `Participants.gs` |
    | Script | `Admin` | `Admin.gs` |
    | Script | `Sessions` | `Sessions.gs` |
+   | Script | `Tests` | `Tests.gs` |
    | HTML | `Index` | `Index.html` — replace all the sample content |
    | HTML | `Styles` | `Styles.html` |
    | HTML | `QrJs` | `QrJs.html` |
@@ -91,7 +94,7 @@ Do these once. It takes about fifteen minutes.
 
 13. In the editor: **Deploy → New deployment → Select type (gear) → Web app**.
 14. Fill in:
-    - **Description:** `Stage 2`
+    - **Description:** `Stage 3`
     - **Execute as:** `Me (your.name@moh.gov.my)`
     - **Who has access:** `Anyone within Ministry of Health Malaysia`
 15. Click **Deploy**, then copy the **Web app URL**. That is the link staff use.
@@ -112,24 +115,37 @@ Do these once. It takes about fifteen minutes.
 > **Re-deploying after a later stage:** *Deploy → Manage deployments → pencil icon →
 > Version: New version → Deploy*. Keep the same deployment so the URL never changes.
 
-### 2.6 Upgrading a system that is already running Stage 1
+### 2.6 Upgrading a system that is already running an earlier stage
 
-If Stage 1 is already deployed and holds real registrations, do **not** start again. The
+If an earlier stage is already deployed and holds real data, do **not** start again. The
 upgrade is non-destructive: it only ever adds columns to the right-hand end of a table,
 and adds rows to `Labels`, `Lists` and `Config` that are not already there.
 
 1. In the Apps Script editor, open each existing file and replace its contents with the
-   Stage 2 version. Then add the two new files: `Sessions` (Script) and `QrJs` (HTML).
+   new version, then add the files that stage introduces:
+   - **to Stage 2:** `Sessions` (Script) and `QrJs` (HTML)
+   - **to Stage 3:** `Tests` (Script)
 2. Save.
 3. In the Sheet: **HIO Admin → 1. Create or repair sheets**. It reports what it changed.
    Nothing already in the Sheet is moved, overwritten or deleted.
 4. **Deploy → Manage deployments → pencil → Version: New version → Deploy.** Same
    deployment, same URL.
-5. Work through `docs/STAGE2_TEST_CHECKLIST.md`, starting at section A, which checks
+5. Work through that stage's checklist in `docs/`, starting at section A, which checks
    that the upgrade disturbed nothing.
 
 > Facilitators need a row in `Roles` with `role` = `Facilitator` and `active` = `Yes`
 > before the **Kelas / Classes** tab appears for them.
+
+### 2.7 Before the first cohort sits a test (Stage 3)
+
+1. In the Sheet: **HIO Admin → Test data → Add the starter question bank (drafts)**.
+2. Open the web app as Admin, go to **Admin → Bank Soalan**, and **read every
+   question**. They are drafts written to get the system working on day one, not an
+   approved instrument.
+3. Correct, replace or retire whatever is wrong, and have the research lead confirm the
+   Likert items measure what the paper will claim they measure.
+4. Do this **before** the first pre-test. Once a question has been answered its wording
+   and scoring are frozen, for the reason set out in section 3B.
 
 ---
 
@@ -265,6 +281,108 @@ this system is never silent.
 
 ---
 
+## 3B. How the tests work (Stage 3)
+
+Stage 3 is where the programme stops being an attendance register and becomes an
+evaluation. Everything in `Tests.gs` exists to make one comparison trustworthy: the same
+person, the same questions, before and after.
+
+### The four rules that protect that comparison
+
+**1. Linkage is by participant code, and nothing else.** A pre-test and a post-test are
+the same person's when they carry the same `participant_code` and the same `workshop`.
+No name, no email, no fuzzy matching.
+
+**2. A question that has been answered can no longer be reworded.** If somebody edits
+the wording, the construct or the scoring key of a question after the pre-test has been
+sat, the pre-test and the post-test are no longer measuring the same thing and the
+paired analysis is void. The system refuses the edit and the Admin screen greys the
+fields out. A question that turns out to be wrong is **retired** and replaced, which
+leaves a dated trail in `retired_at`. Only "used in the test" and the display order
+stay editable.
+
+This is the single most important rule in Stage 3, and the one most likely to annoy
+somebody three weeks from now. It should still stay.
+
+**3. One attempt per person per phase per workshop.** A second attempt is refused, not
+silently overwritten. Change `test_attempts_allowed` in `Config` if HIO disagrees.
+
+**4. The scoring key never reaches the browser.** `correct_option` is stripped from
+every reply a participant can see. Scoring happens on the server. A participant cannot
+read the answers out of the page source.
+
+### When each test is open
+
+A workshop (W1, W2, W3) is a short series of classes that one cohort attends. The two
+windows are anchored to two of those classes:
+
+| | Opens | Closes | Anchored to |
+|---|---|---|---|
+| **Pre-test** | 24 hours before the start | 15 minutes after the start | the workshop's **first** class (lowest session number) |
+| **Post-test** | 30 minutes before the end | 48 hours after the end | the class flagged **`is_final_session`** |
+
+Every one of those numbers is a row in `Config` (`pretest_open_hours_before`,
+`pretest_close_minutes_after_start`, `posttest_open_minutes_before_end`,
+`posttest_close_hours_after`). Change the row, not the code.
+
+Cancelled classes are skipped. If nobody has flagged a final class, the post-test falls
+back to the last class by session number **and says so** on the facilitator's progress
+panel, rather than failing quietly.
+
+The post-test additionally requires that the person has checked in to at least one class
+of that workshop (`posttest_requires_attendance`). A post-test from somebody who never
+attended is not evidence of anything.
+
+### Scoring
+
+| Item type | Score |
+|---|---|
+| MCQ | 1 if the chosen option number matches `correct_option`, else 0 |
+| Likert5 | the number chosen, 1–5 |
+| Likert5 marked `reverse_scored` | `(likert_points + 1) − chosen`, so 5 becomes 1 |
+
+`knowledge_score_pct` is correct knowledge MCQs over knowledge MCQs attempted.
+`literacy_mean`, `attitude_mean` and `selfefficacy_mean` are means of the Likert
+**scores** — that is, after reverse scoring. Without that step a negatively worded item
+drags the construct mean the wrong way and the scale measures nothing.
+
+Both the item-level answers (`TestResponses`, the long-format research export) and the
+aggregates (`TestScores`) are written, inside one lock, in one go.
+
+### Two deliberately awkward decisions
+
+**A half-finished paper is refused outright.** A paper with gaps looks like data but its
+construct means are computed over a different set of items from everybody else's. The
+app marks the unanswered questions red and scrolls to the first one; nothing is sent to
+the server until the paper is complete. Answers are kept in the browser's session
+storage meanwhile, so an accidental page reload does not lose them — but closing the tab
+does, and the server never sees a partial attempt.
+
+**The pre-test score is not shown to the participant.** Telling somebody their pre-test
+score before the workshop invites them to study the questions rather than the subject,
+and the pre-test is meant to measure where they started. After the post-test they see
+both scores and the change. `show_test_score` in `Config` takes `post_only` (default),
+`always` or `never`.
+
+### What the facilitator sees
+
+Per workshop: active questions, people who attended, pre-tests done, post-tests done,
+and **linked** — the number with both. The linked figure is the sample size of the
+paired analysis, and it is the only one of the five that matters for the paper. The
+panel also flags anybody who sat a test with no attendance record, which in practice
+almost always means a missed check-in rather than a faked test.
+
+### The starter question bank
+
+41 draft questions (knowledge MCQs plus a common core of AI-literacy, attitude and
+self-efficacy Likert items) can be loaded from **HIO Admin → Test data → Add the
+starter question bank**. They exist so the system can be tested end to end on the day it
+is installed and so HIO has something concrete to argue with rather than a blank sheet.
+**They are not an approved instrument.** Review them before the first cohort, because
+after that they are frozen.
+
+---
+
 ## 4. Deliberate departures from the specification
 
 Each one is additive — nothing specified was removed, and the specified column order is
@@ -286,6 +404,9 @@ preserved by appending new columns at the end of each table.
 | `Sessions` | `checkin_token` reinterpreted | Stores the class's secret seed rather than the current code, so the code can rotate every minute without a write. See section 3A. |
 | `Sessions` | `token_expires` reinterpreted | Stores the time check-in closes, which is what the column is actually used for. |
 | `Attendance` | `method` values `qr` / `manual` | Analysis must be able to separate scanned attendance from attendance a facilitator entered by hand. |
+| New list | `likert5` | The 5-point scale is shared by every Likert question, so it is seeded once in `Lists` and reworded there rather than repeated in `options_json` on every item. |
+| `TestItems` | editing frozen after first answer | Not specified, and not optional: without it the pre/post comparison can be silently invalidated by a well-meaning edit. |
+| New Config | `posttest_requires_attendance`, `show_test_score`, `likert_points` | The first two are policy decisions HIO should be able to change without a developer; the third lets the scale move from 5 points without touching the scoring code. |
 
 `grade` is stored as free text rather than a dropdown: MOH grade codes vary by scheme and
 change over time, and an incomplete seeded list would force staff into a wrong value.
@@ -298,8 +419,8 @@ change over time, and an incomplete seeded list would force staff into a wrong v
 |---|---|---|
 | 1 | Sheet setup, Roles, registration with consent, AuditLog, LockService | **Delivered** |
 | 2 | Sessions, rotating QR check-in, facilitator view | **Delivered** |
-| 3 | Item bank, pre/post tests with timing rules, automatic scoring | Next |
-| 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up emails | |
+| 3 | Item bank, pre/post tests with timing rules, automatic scoring | **Delivered** |
+| 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up emails | Next |
 | 5 | Admin dashboard and data quality panel | |
 | 6 | Management and research exports, auto-generated data dictionary | |
 
@@ -316,6 +437,10 @@ Stage 1 already seeds the Config keys that Stages 2–4 read
 | Change any wording or translation | Edit the `bm` / `en` column in `Labels`. Takes effect within 60 seconds. |
 | Add a department or cadre | Add a row to `Lists`, then **HIO Admin → Refresh lists and validation**. |
 | Change the 85% target | Edit `target_pct` in `Config`. |
+| Change a test window | Edit `pretest_open_hours_before`, `pretest_close_minutes_after_start`, `posttest_open_minutes_before_end` or `posttest_close_hours_after` in `Config`. |
+| Add or reword a question | **Admin → Bank Soalan**. A question that has been answered can only be retired, not reworded. |
+| Reword the 1–5 scale | Edit the `likert5` rows in `Lists`. Every Likert question changes with it. |
+| Show participants their pre-test score | Set `show_test_score` to `always` in `Config`. |
 | Grant Admin or Facilitator | Add a row to `Roles`, or use the Admin panel in the web app. |
 | Check what happened | `AuditLog` sheet, or the Admin panel's *Audit Log* tab. |
 | A column or tab was deleted by accident | **HIO Admin → 1. Create or repair sheets**. Data in other columns is untouched. |
@@ -385,6 +510,37 @@ Cache, Properties and Session services, and the HTML was rendered in a real brow
 - no nested lock in any Stage 2 path; a busy lock writes nothing
 - no `Date` object reaches the browser
 
+### Stage 3 — 52 further checks pass
+
+- the Stage 3 upgrade adds its Config keys, the shared Likert scale and 78 labels to a
+  Sheet already holding Stage 1 and Stage 2 data, and is idempotent
+- the starter bank seeds 41 questions and seeds them only once; every workshop ends up
+  with all four constructs; every MCQ has a workable key within its option range; no
+  Likert item carries a key or options
+- the item bank refuses: a one-option MCQ, an MCQ with no key marked, a reverse-scored
+  MCQ; a Facilitator or Participant cannot add a question
+- a question written in one language only is shown in that language rather than blank
+- the pre-test anchors to the first class and the post-test to the flagged final class,
+  with the exact opening and closing times the Config rows specify; a cancelled class is
+  skipped; a missing final flag falls back **and reports the fallback**
+- **the paper carries no answer key** — asserted over every participant-facing reply
+- a half-finished paper is refused, names the missing questions, and writes nothing
+- a full paper is accepted, scored, and written as one row per item plus one score row
+- a second attempt is refused and the first score is not overwritten
+- **reverse scoring verified end to end**: an answer of 5 to a negatively worded item
+  scores 1, and the attitude mean is 3.667 rather than 5 for a participant who answered
+  5 to all three attitude items
+- the pre-test score is recorded but not revealed; the post-test returns the score, the
+  pre-test score and the change
+- the pre and post rows pair on `participant_code` + `workshop`, over identical item sets
+- an answered question cannot be reworded and cannot have its key moved, but **can** be
+  retired with a date and restored; an unanswered one is freely editable
+- the facilitator's progress panel counts attended, pre, post and linked correctly, and
+  flags somebody who sat a test with no attendance record
+- no nested lock; a busy lock writes no paper; every write is audited
+- no `Date` object reaches the browser; scoring an empty paper yields blanks not `NaN`;
+  a Likert answer outside 1–5 is dropped rather than scored
+
 ### The QR encoder
 
 `QrJs.html` was checked against two independent implementations:
@@ -396,19 +552,27 @@ Cache, Properties and Session services, and the HTML was rendered in a real brow
 - the QR actually drawn on the rendered facilitator screen was decoded by ZXing and
   matched the check-in URL the server had generated, character for character
 
-### Two defects found by rendering the screens, and fixed
+### Defects found by rendering the screens, and fixed
 
-Rendering the real screens in a browser found two faults that no unit test would have
-caught, both now corrected in `ClientJs.html`:
+Rendering the real screens in a browser found faults that no unit test would have
+caught, all now corrected in `ClientJs.html`:
 
-1. `renderTabs()` sent any screen without a tab of its own back to the home screen. The
-   live check-in screen is opened from the class list, not from a tab, so **the
-   facilitator could never open it**. Screens reached from inside other screens are now
-   declared in `SUBVIEWS` and keep their parent tab highlighted.
-2. Start-up sent every person without a participant record to the registration form —
-   including facilitators and Admins, who run the programme and may never attend it.
-   They now land on the home screen, which still offers them registration if they want
-   it.
+1. *(Stage 2)* `renderTabs()` sent any screen without a tab of its own back to the home
+   screen. The live check-in screen is opened from the class list, not from a tab, so
+   **the facilitator could never open it**. Screens reached from inside other screens
+   are now declared in `SUBVIEWS` and keep their parent tab highlighted.
+2. *(Stage 2)* Start-up sent every person without a participant record to the
+   registration form — including facilitators and Admins, who run the programme and may
+   never attend it. They now land on the home screen, which still offers them
+   registration if they want it.
+3. *(Stage 2)* The QR code was drawn at a fixed 320 px, too small to scan from the back
+   of a training room. It now scales with the screen and is redrawn on resize.
+4. *(Stage 3)* The item bank form showed the "this question is locked" warning but left
+   every field editable, so an Admin could type a whole revision and only be refused on
+   save. The frozen fields are now disabled, leaving only the two changes the server
+   will actually accept.
+5. *(Stage 3)* The reverse-scoring tick box was offered on multiple-choice questions,
+   where the server rejects it. It now appears only with the Likert scale.
 
 ### Reproducing this
 

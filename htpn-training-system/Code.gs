@@ -243,7 +243,67 @@ function apiClassListCsv(sessionId) {
   });
 }
 
+/* --- Stage 3: the pre-test and the post-test ------------------------------- */
+
+/** Which tests this participant can sit, and when each opens. */
+function apiMyTests() {
+  return apiCall_('apiMyTests', function (ctx) {
+    return ok_(myTests_(ctx));
+  });
+}
+
+/**
+ * The questions themselves. The server refuses unless the test is open for
+ * this person, so the paper cannot be read early by calling this directly.
+ */
+function apiTestPaper(payload) {
+  return apiCall_('apiTestPaper', function (ctx) {
+    payload = payload || {};
+    return ok_(testPaper_(ctx, payload.workshop, payload.phase));
+  });
+}
+
+/** A completed paper. Scored and written inside one lock. */
+function apiSubmitTest(payload) {
+  return apiCall_('apiSubmitTest', function (ctx) {
+    payload = payload || {};
+    return ok_(submitTest_(ctx, payload.workshop, payload.phase, payload.answers));
+  });
+}
+
+/** The participant's own scores, subject to the show_test_score setting. */
+function apiMyResults() {
+  return apiCall_('apiMyResults', function (ctx) {
+    return ok_(myResults_(ctx));
+  });
+}
+
+/** How many people have sat each test for a workshop. Facilitator and Admin. */
+function apiTestProgress(workshop) {
+  return apiCall_('apiTestProgress', function (ctx) {
+    var w = str_(workshop);
+    return ok_(w ? { progress: [testProgressFor_(ctx, w)] } : testProgressAll_(ctx));
+  });
+}
+
 /* --- Admin only ----------------------------------------------------------- */
+
+/** The item bank for one workshop. */
+function apiItemBank(workshop) {
+  return apiCall_('apiItemBank', function (ctx) {
+    return ok_(itemBankFor_(ctx, workshop));
+  });
+}
+
+/** Creates a question, or saves changes to one. */
+function apiItemSave(payload) {
+  return apiCall_('apiItemSave', function (ctx) {
+    var res = saveItem_(ctx, payload || {});
+    if (res.ok === false) { return fail_(res.code, JSON.stringify(res.fields || {})); }
+    return ok_(res);
+  });
+}
+
 
 function apiAdminRoles() {
   return apiCall_('apiAdminRoles', function (ctx) {
@@ -321,6 +381,8 @@ function onOpen() {
         SpreadsheetApp.getUi().createMenu('Test data (not for live use)')
           .addItem('Add five demo participants', 'seedDemoParticipants')
           .addItem('Delete all demo participants', 'deleteDemoParticipants')
+          .addSeparator()
+          .addItem('Add the starter question bank (drafts)', 'seedStarterItems')
       )
       .addToUi();
   } catch (e) {

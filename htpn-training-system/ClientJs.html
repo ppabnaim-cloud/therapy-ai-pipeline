@@ -26,6 +26,10 @@ var APP = {
   // Stage 2 working state
   checkin : { sessions: null, picked: '', pending: null },
   sessions: { list: null, editing: null },
+  // Stage 3 working state
+  tests   : { list: null, results: null },
+  paper   : { workshop: '', phase: '', data: null, answers: {}, showGaps: false, done: null },
+  items   : { workshop: 'W1', list: null, editing: null },
   run     : { id: '', data: null, offset: 0, lastCode: '', poll: null, tick: null }
 };
 
@@ -143,6 +147,7 @@ function visibleTabs() {
     tabs.push({ id: 'register', label: 'nav_register' });
   } else {
     tabs.push({ id: 'checkin', label: 'nav_checkin' });
+    tabs.push({ id: 'tests', label: 'nav_tests' });
     tabs.push({ id: 'profile', label: 'nav_profile' });
   }
   if (APP.boot && APP.boot.can_facilitate) { tabs.push({ id: 'sessions', label: 'nav_sessions' }); }
@@ -156,7 +161,7 @@ function visibleTabs() {
  * tab of its own. It must still count as a legal screen, and it keeps its
  * parent tab highlighted. Add a row here if a later stage adds such a screen.
  */
-var SUBVIEWS = { run: 'sessions' };
+var SUBVIEWS = { run: 'sessions', paper: 'tests' };
 
 function renderTabs() {
   var tabs = visibleTabs();
@@ -298,6 +303,8 @@ function render() {
   if (APP.view === 'checkin')  { return renderCheckin(); }
   if (APP.view === 'sessions') { return renderSessions(); }
   if (APP.view === 'run')      { return renderRun(); }
+  if (APP.view === 'tests')    { return renderTests(); }
+  if (APP.view === 'paper')    { return renderPaper(); }
   if (APP.view === 'admin')    { return renderAdmin(); }
   return renderHome();
 }
@@ -705,8 +712,13 @@ function renderSessions() {
     '<p class="muted small">' + esc(t('sess_intro')) + '</p>' +
     '<button type="button" class="btn" data-act="session-new">' + esc(t('sess_new')) + '</button>' +
     '<div id="sessionList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h2>' + esc(t('prog_title')) + '</h2>' +
+      '<div id="testProgress"><p class="muted">' + esc(t('loading')) + '</p></div>' +
     '</div>';
   loadSessions();
+  loadTestProgress();
 }
 
 function loadSessions() {
@@ -1018,6 +1030,7 @@ function renderAdmin() {
   var tabs = [
     { id: 'roles', label: 'admin_tab_roles' },
     { id: 'participants', label: 'admin_tab_participants' },
+    { id: 'items', label: 'atab_items' },
     { id: 'audit', label: 'admin_tab_audit' },
     { id: 'quality', label: 'admin_tab_quality' },
     { id: 'system', label: 'admin_tab_system' }
@@ -1053,6 +1066,10 @@ function loadAdminTab() {
       if (!res || !res.ok) { return showServerError(res); }
       body.innerHTML = adminParticipantsHtml(res.data);
     });
+  } else if (APP.adminTab === 'items') {
+    if (APP.items.editing) { return renderItemForm(); }
+    body.innerHTML = adminItemsHtml();
+    loadItemBank();
   } else if (APP.adminTab === 'audit') {
     srv('apiAdminAudit', 100).then(function (res) {
       if (!res || !res.ok) { return showServerError(res); }
@@ -1282,6 +1299,565 @@ function refreshValidationFromApp() {
 }
 
 /* ==========================================================================
+   STAGE 3a. THE PRE-TEST AND POST-TEST (the participant's screens)
+   ========================================================================== */
+
+function renderTests() {
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<h2>' + esc(t('tests_title')) + '</h2>' +
+      '<p class="muted small">' + esc(t('tests_intro')) + '</p>' +
+      '<div id="testList"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h2>' + esc(t('tests_my_results')) + '</h2>' +
+      '<div id="testResults"><p class="muted">' + esc(t('loading')) + '</p></div>' +
+    '</div>';
+  loadTests();
+  loadMyResults();
+}
+
+function loadTests() {
+  srv('apiMyTests').then(function (res) {
+    var box = $('testList');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.tests.list = res.data.workshops || [];
+    box.innerHTML = APP.tests.list.map(testCardHtml).join('');
+  });
+}
+
+/** One workshop, with its pre-test and post-test side by side. */
+function testCardHtml(w) {
+  return '<div class="subcard">' +
+    '<div class="subcard-title">' + esc(labelFor('workshop', w.workshop)) + '</div>' +
+    testPhaseHtml(w.workshop, 'PRE', w.pre) +
+    testPhaseHtml(w.workshop, 'POST', w.post) +
+    '</div>';
+}
+
+function testPhaseHtml(workshop, phase, st) {
+  var name = t(phase === 'PRE' ? 'tests_pre' : 'tests_post');
+  var open = (st.state === 'open');
+  var cls = open ? 'ok' : (st.state === 'done' ? 'ok' : 'warn');
+
+  var detail = '';
+  if (st.state === 'not_open' && st.opens_at) {
+    detail = t('tests_opens_at') + ': ' + st.opens_at;
+  } else if ((st.state === 'open' || st.state === 'closed') && st.closes_at) {
+    detail = t('tests_closes_at') + ': ' + st.closes_at;
+  } else if (st.state === 'done' && st.submitted_at) {
+    detail = t('tests_submitted_on') + ': ' + st.submitted_at;
+  }
+
+  return '<div class="phase-row">' +
+    '<div class="phase-main">' +
+      '<div class="phase-name">' + esc(name) + '</div>' +
+      '<div class="muted small">' +
+        '<span class="pill ' + cls + '">' + esc(t('tests_state_' + st.state)) + '</span> ' +
+        (st.item_count ? esc(st.item_count + ' ' + t('tests_questions')) : '') +
+      '</div>' +
+      (detail ? '<div class="muted small">' + esc(detail) + '</div>' : '') +
+    '</div>' +
+    (open
+      ? '<button type="button" class="btn" data-paper="' + esc(workshop) + '|' + phase + '">' +
+          esc(t('tests_start')) + '</button>'
+      : '') +
+    '</div>';
+}
+
+function loadMyResults() {
+  srv('apiMyResults').then(function (res) {
+    var box = $('testResults');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.tests.results = res.data;
+    var rows = res.data.results || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('tests_no_results')) + '</p>';
+      return;
+    }
+    var anyHidden = rows.some(function (r) { return !r.show_score; });
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('i_workshop')) + '</th>' +
+      '<th>' + esc(t('paper_question')) + '</th>' +
+      '<th>' + esc(t('tests_submitted_on')) + '</th>' +
+      '<th>' + esc(t('tests_score')) + '</th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td>' + esc(r.workshop) + '</td>' +
+          '<td>' + esc(t(r.phase === 'PRE' ? 'tests_pre' : 'tests_post')) + '</td>' +
+          '<td>' + esc(r.completed_at) + '</td>' +
+          '<td>' + (r.knowledge_score_pct === null ? '<span class="muted">&ndash;</span>'
+                   : esc(r.knowledge_score_pct + '%')) + '</td></tr>';
+      }).join('') +
+      '</tbody></table></div>' +
+      (anyHidden ? '<p class="muted small">' + esc(t('tests_score_hidden')) + '</p>' : '');
+  });
+}
+
+/* ---------- the paper ----------------------------------------------------- */
+
+/** Answers are kept in this browser until they are submitted. */
+function paperStoreKey() {
+  return 'htpn_paper_' + APP.paper.workshop + '_' + APP.paper.phase;
+}
+
+function paperLoadLocal() {
+  try {
+    var raw = sessionStorage.getItem(paperStoreKey());
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) { return {}; }
+}
+
+function paperSaveLocal() {
+  try { sessionStorage.setItem(paperStoreKey(), JSON.stringify(APP.paper.answers)); }
+  catch (e) { /* private browsing: answers simply are not kept */ }
+}
+
+function paperClearLocal() {
+  try { sessionStorage.removeItem(paperStoreKey()); } catch (e) { /* ignore */ }
+}
+
+function openPaper(workshop, phase) {
+  APP.paper = { workshop: workshop, phase: phase, data: null,
+                answers: {}, showGaps: false, done: null };
+  go('paper');
+}
+
+function renderPaper() {
+  if (APP.paper.done) { return renderPaperDone(); }
+  $('view').innerHTML =
+    '<div class="card">' +
+      '<button type="button" class="btn ghost" data-go="tests">' +
+        esc(t('sess_back')) + '</button>' +
+      '<h2 id="paperTitle">&nbsp;</h2>' +
+      '<p class="muted small">' + esc(t('paper_intro')) + '</p>' +
+      '<p class="muted small">' + esc(t('paper_kept_locally')) + '</p>' +
+      '<div id="paperMeta" class="muted small"></div>' +
+    '</div>' +
+    '<div id="paperBody"><div class="card"><p class="muted">' +
+      esc(t('loading')) + '</p></div></div>';
+  if (APP.paper.data) { paintPaper(); } else { loadPaper(); }
+}
+
+function loadPaper() {
+  srv('apiTestPaper', { workshop: APP.paper.workshop, phase: APP.paper.phase })
+    .then(function (res) {
+      if (!res || !res.ok) {
+        showServerError(res);
+        go('tests');
+        return;
+      }
+      APP.paper.data = res.data;
+      APP.paper.answers = paperLoadLocal();
+      paintPaper();
+    });
+}
+
+function paintPaper() {
+  var d = APP.paper.data;
+  if (!d) { return; }
+  var title = labelFor('workshop', d.workshop) + ' · ' +
+    t(d.phase === 'PRE' ? 'tests_pre' : 'tests_post');
+  $('paperTitle').textContent = title;
+  $('paperMeta').textContent = t('tests_closes_at') + ': ' + d.closes_at;
+
+  var html = d.items.map(function (item, i) {
+    return paperItemHtml(item, i + 1);
+  }).join('');
+
+  html += '<div class="card">' +
+    '<div id="paperProgress" class="muted small"></div>' +
+    '<div id="paperWarn"></div>' +
+    '<button type="button" class="btn" data-act="paper-submit">' +
+      esc(t('paper_submit')) + '</button>' +
+    '</div>';
+
+  $('paperBody').innerHTML = html;
+  bindPaperInputs();
+  paintPaperProgress();
+}
+
+function paperItemHtml(item, n) {
+  var text = (APP.lang === 'en' ? (item.text_en || item.text_bm)
+                                : (item.text_bm || item.text_en));
+  var chosen = APP.paper.answers[item.item_id];
+  var missing = APP.paper.showGaps &&
+    (chosen === undefined || chosen === null || chosen === '');
+
+  var options;
+  if (item.type === 'MCQ') {
+    options = (item.options || []).map(function (o) {
+      return { value: o.n, label: (APP.lang === 'en' ? o.en : o.bm) };
+    });
+  } else {
+    options = (APP.paper.data.likert || []).map(function (o) {
+      return { value: Number(o.value), label: (APP.lang === 'en' ? o.en : o.bm) };
+    });
+  }
+
+  return '<div class="card item' + (missing ? ' item-missing' : '') +
+      '" id="item_' + esc(item.item_id) + '">' +
+    '<div class="muted small">' + esc(t('paper_question') + ' ' + n) + ' · ' +
+      esc(labelFor('construct', item.construct)) + '</div>' +
+    '<div class="item-text">' + esc(text) + '</div>' +
+    options.map(function (o) {
+      var id = 'opt_' + item.item_id + '_' + o.value;
+      var picked = (String(chosen) === String(o.value));
+      // The highlight is a class the script maintains rather than CSS :has(),
+      // which some older hospital browsers do not support.
+      return '<label class="choice' + (picked ? ' picked' : '') + '" for="' + esc(id) + '">' +
+        '<input type="radio" id="' + esc(id) + '" name="q_' + esc(item.item_id) + '"' +
+          ' value="' + esc(o.value) + '" data-item="' + esc(item.item_id) + '"' +
+          (String(chosen) === String(o.value) ? ' checked' : '') + '>' +
+        '<span>' + esc(o.label) + '</span></label>';
+    }).join('') +
+    '</div>';
+}
+
+function bindPaperInputs() {
+  var radios = document.querySelectorAll('#paperBody input[type="radio"]');
+  for (var i = 0; i < radios.length; i++) {
+    radios[i].addEventListener('change', function () {
+      var itemId = this.getAttribute('data-item');
+      APP.paper.answers[itemId] = Number(this.value);
+      paperSaveLocal();
+
+      var card = $('item_' + itemId);
+      if (card) {
+        card.className = card.className.replace(' item-missing', '');
+        // Move the highlight to the option just chosen.
+        var labels = card.querySelectorAll('.choice');
+        for (var k = 0; k < labels.length; k++) {
+          labels[k].className = 'choice';
+        }
+        var mine = this.parentNode;
+        if (mine && mine.className === 'choice') { mine.className = 'choice picked'; }
+      }
+      paintPaperProgress();
+    });
+  }
+}
+
+function paintPaperProgress() {
+  var d = APP.paper.data;
+  if (!d) { return; }
+  var done = d.items.filter(function (it) {
+    var a = APP.paper.answers[it.item_id];
+    return a !== undefined && a !== null && a !== '';
+  }).length;
+  var box = $('paperProgress');
+  if (box) {
+    box.textContent = t('paper_answered') + ': ' + done + ' / ' + d.items.length;
+  }
+}
+
+function submitPaper() {
+  var d = APP.paper.data;
+  if (!d || APP.busy) { return; }
+
+  var missing = d.items.filter(function (it) {
+    var a = APP.paper.answers[it.item_id];
+    return a === undefined || a === null || a === '';
+  });
+  if (missing.length) {
+    APP.paper.showGaps = true;
+    paintPaper();
+    $('paperWarn').innerHTML = '<div class="notice warn">' +
+      esc(t('paper_unanswered')) + '</div>';
+    var first = $('item_' + missing[0].item_id);
+    if (first && first.scrollIntoView) { first.scrollIntoView({ block: 'center' }); }
+    return;
+  }
+
+  if (!window.confirm(t('paper_confirm'))) { return; }
+
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiSubmitTest', { workshop: d.workshop, phase: d.phase, answers: APP.paper.answers })
+    .then(function (res) {
+      setBusy(false);
+      if (!res || !res.ok) { return showServerError(res); }
+      paperClearLocal();
+      APP.paper.done = res.data;
+      renderPaperDone();
+    }).catch(function (e) {
+      setBusy(false); toast(t('err_E_SERVER'), true); console.error(e);
+    });
+}
+
+function renderPaperDone() {
+  var r = APP.paper.done || {};
+  var result = r.result || {};
+  var score = '';
+  if (result.show && result.knowledge_score_pct !== null &&
+      result.knowledge_score_pct !== undefined) {
+    score = '<div class="result-block">' +
+      kv(t('tests_score'), result.knowledge_score_pct + '%') +
+      (result.pre_knowledge_score_pct !== undefined
+        ? kv(t('paper_result_pre'), result.pre_knowledge_score_pct + '%') +
+          kv(t('tests_change'),
+             (result.change_pct > 0 ? '+' : '') + result.change_pct + ' %')
+        : '') +
+      '</div>';
+  }
+  $('view').innerHTML = '<div class="card">' +
+    '<h2>' + esc(t('paper_thanks')) + '</h2>' +
+    kv(t('i_workshop'), labelFor('workshop', r.workshop || '')) +
+    kv(t('paper_question'), t(r.phase === 'PRE' ? 'tests_pre' : 'tests_post')) +
+    kv(t('paper_answered'), String(r.items_answered || 0)) +
+    kv(t('tests_submitted_on'), r.submitted_at || '') +
+    score +
+    '<button type="button" class="btn" data-go="tests">' +
+      esc(t('tests_title')) + '</button>' +
+    '</div>';
+}
+
+/* ==========================================================================
+   STAGE 3b. THE ITEM BANK (Admin)
+   ========================================================================== */
+
+function adminItemsHtml() {
+  // Drawn in two parts: this shell, then the list, which is fetched.
+  return '<div class="inline-form">' +
+      '<label class="lbl" for="itemWorkshop">' + esc(t('items_filter')) + '</label>' +
+      '<select id="itemWorkshop">' +
+        listOf('workshop').map(function (o) {
+          return '<option value="' + esc(o.value) + '"' +
+            (o.value === APP.items.workshop ? ' selected' : '') + '>' +
+            esc(o.label) + '</option>';
+        }).join('') +
+      '</select>' +
+      '<button type="button" class="btn btn-inline" data-act="item-new">' +
+        esc(t('items_new')) + '</button>' +
+    '</div>' +
+    '<p class="muted small">' + esc(t('items_intro')) + '</p>' +
+    '<div id="itemList"><p class="muted">' + esc(t('loading')) + '</p></div>';
+}
+
+function loadItemBank() {
+  var sel = $('itemWorkshop');
+  if (sel && !sel.getAttribute('data-bound')) {
+    sel.setAttribute('data-bound', '1');
+    sel.addEventListener('change', function () {
+      APP.items.workshop = sel.value;
+      loadItemBank();
+    });
+  }
+  srv('apiItemBank', APP.items.workshop).then(function (res) {
+    var box = $('itemList');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    APP.items.list = res.data.items || [];
+    if (!APP.items.list.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('items_none')) + '</p>';
+      return;
+    }
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('i_sort')) + '</th>' +
+      '<th>' + esc(t('i_construct')) + '</th>' +
+      '<th>' + esc(t('paper_question')) + '</th>' +
+      '<th>' + esc(t('i_type')) + '</th>' +
+      '<th>' + esc(t('items_active')) + '</th>' +
+      '<th>' + esc(t('items_answered_n')) + '</th>' +
+      '<th></th></tr></thead><tbody>' +
+      APP.items.list.map(function (it) {
+        var text = (APP.lang === 'en' ? it.text_en : it.text_bm) || it.text_en;
+        return '<tr>' +
+          '<td>' + esc(it.sort_order) + '</td>' +
+          '<td>' + esc(labelFor('construct', it.construct)) + '</td>' +
+          '<td style="white-space:normal;max-width:380px">' + esc(text) +
+            (it.locked ? ' <span class="pill warn">' + esc(t('items_locked')) + '</span>' : '') +
+            '</td>' +
+          '<td>' + esc(labelFor('item_type', it.type)) +
+            (it.reverse_scored ? ' <span class="pill">R</span>' : '') + '</td>' +
+          '<td>' + (it.active ? esc(t('items_active')) : '<span class="muted">' +
+            esc(t('items_retired')) + '</span>') + '</td>' +
+          '<td>' + esc(it.answered) + '</td>' +
+          '<td><button type="button" class="btn-inline" data-edititem="' +
+            esc(it.item_id) + '">' + esc(t('btn_edit')) + '</button></td>' +
+          '</tr>';
+      }).join('') +
+      '</tbody></table></div>';
+  });
+}
+
+/** The add / edit form for one question. */
+function renderItemForm() {
+  var it = APP.items.editing || {};
+  var isNew = !it.item_id;
+  var opts = it.options || [];
+  var type = it.type || 'MCQ';
+
+  // A question that has been answered is frozen on the server. Show that by
+  // disabling the fields rather than letting somebody type a change and only
+  // then be told no.
+  var frozen = it.locked ? ' disabled' : '';
+
+  function optionRow(n) {
+    var o = opts[n - 1] || { bm: '', en: '' };
+    return '<div class="opt-row">' +
+      '<span class="opt-n">' + n + '</span>' +
+      '<input type="text" id="opt_bm_' + n + '" placeholder="BM" value="' +
+        esc(o.bm) + '" maxlength="200"' + frozen + '>' +
+      '<input type="text" id="opt_en_' + n + '" placeholder="EN" value="' +
+        esc(o.en) + '" maxlength="200"' + frozen + '>' +
+      '</div>';
+  }
+
+  $('adminBody').innerHTML = '<div>' +
+    '<h3>' + esc(isNew ? t('items_new') : (it.item_id || '')) + '</h3>' +
+    (it.locked ? '<div class="notice warn">' + esc(t('items_locked_why')) + '</div>' : '') +
+    '<div class="grid2">' +
+      selectField('if_workshop', 'i_workshop', 'workshop', it.workshop || APP.items.workshop, frozen) +
+      selectField('if_construct', 'i_construct', 'construct', it.construct || 'knowledge', frozen) +
+      selectField('if_type', 'i_type', 'item_type', type, frozen) +
+      '<div class="field"><label class="lbl" for="if_sort">' + esc(t('i_sort')) +
+        '</label><input type="number" id="if_sort" min="0" step="10" value="' +
+        esc(it.sort_order || '') + '"></div>' +
+    '</div>' +
+    '<div class="field"><label class="lbl" for="if_bm">' + esc(t('i_text_bm')) +
+      '</label><textarea id="if_bm" rows="2" maxlength="500"' + frozen + '>' +
+      esc(it.text_bm || '') + '</textarea></div>' +
+    '<div class="field"><label class="lbl" for="if_en">' + esc(t('i_text_en')) +
+      '</label><textarea id="if_en" rows="2" maxlength="500"' + frozen + '>' +
+      esc(it.text_en || '') + '</textarea></div>' +
+    '<div id="mcqBlock">' +
+      '<div class="lbl">' + esc(t('i_options')) + '</div>' +
+      '<p class="muted small">' + esc(t('i_options_hint')) + '</p>' +
+      [1, 2, 3, 4, 5].map(optionRow).join('') +
+      '<div class="field"><label class="lbl" for="if_correct">' + esc(t('i_correct')) +
+        '</label><input type="number" id="if_correct" min="1" max="5" value="' +
+        esc(it.correct_option || '') + '"' + frozen + '>' +
+        '<div class="hint">' + esc(t('i_correct_hint')) + '</div></div>' +
+    '</div>' +
+    '<div id="likertBlock">' +
+      '<p class="muted small">' + esc(t('i_likert_note')) + '</p>' +
+      '<label class="check"><input type="checkbox" id="if_reverse"' +
+        (it.reverse_scored ? ' checked' : '') + frozen + '> ' + esc(t('i_reverse')) +
+        '<div class="hint">' + esc(t('i_reverse_hint')) + '</div></label>' +
+    '</div>' +
+    // active and sort_order stay editable even on a frozen question: retiring
+    // one and reordering the paper are exactly the changes that remain safe.
+    '<label class="check"><input type="checkbox" id="if_active"' +
+      (it.active === false ? '' : ' checked') + '> ' + esc(t('i_active')) + '</label>' +
+    '<div id="itemErrors"></div>' +
+    '<button type="button" class="btn" data-act="item-save">' + esc(t('btn_save')) +
+      '</button> ' +
+    '<button type="button" class="btn ghost" data-act="item-cancel">' + esc(t('btn_cancel')) +
+      '</button>' +
+    '</div>';
+
+  var typeSel = $('if_type');
+  if (!typeSel.disabled) { typeSel.addEventListener('change', itemFormToggle); }
+  itemFormToggle();
+}
+
+/** A Likert question has no options and no right answer: hide that part. */
+function itemFormToggle() {
+  var isMcq = $('if_type').value === 'MCQ';
+  $('mcqBlock').style.display = isMcq ? '' : 'none';
+  $('likertBlock').style.display = isMcq ? 'none' : '';
+}
+
+function selectField(id, labelKey, listName, value, extraAttrs) {
+  return '<div class="field"><label class="lbl" for="' + id + '">' +
+    esc(t(labelKey)) + '</label><select id="' + id + '"' + (extraAttrs || '') + '>' +
+    listOf(listName).map(function (o) {
+      return '<option value="' + esc(o.value) + '"' +
+        (String(o.value) === String(value) ? ' selected' : '') + '>' +
+        esc(o.label) + '</option>';
+    }).join('') + '</select></div>';
+}
+
+function submitItem() {
+  var options = [];
+  for (var n = 1; n <= 5; n++) {
+    options.push({ bm: $('opt_bm_' + n).value, en: $('opt_en_' + n).value });
+  }
+  var payload = {
+    item_id: (APP.items.editing && APP.items.editing.item_id) || '',
+    workshop: $('if_workshop').value,
+    construct: $('if_construct').value,
+    type: $('if_type').value,
+    text_bm: $('if_bm').value,
+    text_en: $('if_en').value,
+    options: options,
+    correct_option: $('if_correct').value,
+    active: $('if_active').checked,
+    reverse_scored: $('if_reverse').checked,
+    sort_order: $('if_sort').value
+  };
+  setBusy(true);
+  toast(t('saving'));
+  srv('apiItemSave', payload).then(function (res) {
+    setBusy(false);
+    if (!res || !res.ok) {
+      showServerError(res);
+      var fields = {};
+      try { fields = JSON.parse(res.detail || '{}'); } catch (e) { fields = {}; }
+      $('itemErrors').innerHTML = Object.keys(fields).map(function (k) {
+        return '<div class="notice warn">' + esc(fields[k]) + '</div>';
+      }).join('');
+      return;
+    }
+    APP.items.editing = null;
+    APP.items.workshop = payload.workshop;
+    toast(t('msg_saved'));
+    renderAdmin();
+  }).catch(function (e) {
+    setBusy(false); toast(t('err_E_SERVER'), true); console.error(e);
+  });
+}
+
+/* ==========================================================================
+   STAGE 3c. TEST PROGRESS (what the facilitator sees)
+   ========================================================================== */
+
+function loadTestProgress() {
+  srv('apiTestProgress', '').then(function (res) {
+    var box = $('testProgress');
+    if (!box) { return; }
+    if (!res || !res.ok) { return showServerError(res); }
+    var rows = (res.data.progress || []).filter(function (p) {
+      return p.attended || p.pre_done || p.post_done || p.item_count;
+    });
+    if (!rows.length) {
+      box.innerHTML = '<p class="muted">' + esc(t('tests_no_results')) + '</p>';
+      return;
+    }
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
+      '<th>' + esc(t('i_workshop')) + '</th>' +
+      '<th>' + esc(t('prog_items')) + '</th>' +
+      '<th>' + esc(t('prog_attended')) + '</th>' +
+      '<th>' + esc(t('prog_pre')) + '</th>' +
+      '<th>' + esc(t('prog_post')) + '</th>' +
+      '<th>' + esc(t('prog_linked')) + '</th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function (p) {
+        return '<tr><td>' + esc(p.workshop) + '</td>' +
+          '<td>' + esc(p.item_count) + '</td>' +
+          '<td>' + esc(p.attended) + '</td>' +
+          '<td>' + esc(p.pre_done) + '</td>' +
+          '<td>' + esc(p.post_done) + '</td>' +
+          '<td><strong>' + esc(p.linked) + '</strong></td></tr>';
+      }).join('') +
+      '</tbody></table></div>' +
+      '<p class="muted small">' + esc(t('prog_linked_note')) + '</p>' +
+      rows.filter(function (p) { return !p.post_window.anchor_is_flagged && p.post_window.anchor_session; })
+        .map(function (p) {
+          return '<div class="notice warn">' + esc(p.workshop + ': ' + t('prog_no_final')) + '</div>';
+        }).join('') +
+      rows.filter(function (p) { return p.tested_but_not_checked_in > 0; })
+        .map(function (p) {
+          return '<div class="notice warn">' + esc(p.workshop + ': ' +
+            t('prog_orphan') + ' — ' + p.tested_but_not_checked_in) + '</div>';
+        }).join('');
+  });
+}
+
+/* ==========================================================================
    6. START-UP AND ONE CENTRAL CLICK HANDLER
       Every button carries data-go (change screen), data-act (do something) or
       data-atab (change admin tab). One listener handles them all, so no
@@ -1298,10 +1874,29 @@ document.addEventListener('click', function (ev) {
       var run  = el.getAttribute('data-run');
       var edit = el.getAttribute('data-editsession');
       var undo = el.getAttribute('data-undo');
+      var paper = el.getAttribute('data-paper');
+      var eitem = el.getAttribute('data-edititem');
       if (goTo) { go(goTo); return; }
-      if (atab) { APP.adminTab = atab; renderAdmin(); return; }
+      if (atab) {
+        APP.adminTab = atab;
+        if (atab !== 'items') { APP.items.editing = null; }
+        renderAdmin();
+        return;
+      }
       if (run)  { APP.run.id = run; APP.run.lastCode = ''; APP.run.data = null; go('run'); return; }
       if (undo) { undoCheckin(undo); return; }
+      if (paper) {
+        var bits = paper.split('|');
+        openPaper(bits[0], bits[1]);
+        return;
+      }
+      if (eitem) {
+        var found = (APP.items.list || []).filter(function (x) {
+          return x.item_id === eitem;
+        })[0];
+        if (found) { APP.items.editing = found; renderItemForm(); }
+        return;
+      }
       if (edit) {
         var hit = (APP.sessions.list || []).filter(function (x) { return x.session_id === edit; })[0];
         if (hit) { APP.sessions.editing = hit; go('sessions'); }
@@ -1321,6 +1916,10 @@ document.addEventListener('click', function (ev) {
       if (act === 'session-cancel')  { APP.sessions.editing = null; go('sessions'); return; }
       if (act === 'manual-add')      { manualAdd(); return; }
       if (act === 'export-class')    { exportClassList(); return; }
+      if (act === 'paper-submit')    { submitPaper(); return; }
+      if (act === 'item-new')        { APP.items.editing = { type: 'MCQ', active: true }; renderItemForm(); return; }
+      if (act === 'item-save')       { submitItem(); return; }
+      if (act === 'item-cancel')     { APP.items.editing = null; renderAdmin(); return; }
     }
     el = el.parentNode;
   }

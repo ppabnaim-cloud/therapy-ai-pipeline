@@ -276,6 +276,16 @@ function DEFAULT_LISTS_() {
     ['MCQ', 'Soalan objektif', 'Multiple choice'],
     ['Likert5', 'Skala Likert 5 mata', '5-point Likert']
   ]);
+  // The shared 5-point scale every Likert question uses. Reword it here and
+  // every question changes with it. If you add or remove a point, change
+  // likert_points in Config to match.
+  add('likert5', [
+    ['1', '1 - Sangat tidak setuju', '1 - Strongly disagree'],
+    ['2', '2 - Tidak setuju', '2 - Disagree'],
+    ['3', '3 - Neutral', '3 - Neutral'],
+    ['4', '4 - Setuju', '4 - Agree'],
+    ['5', '5 - Sangat setuju', '5 - Strongly agree']
+  ]);
   add('phase', [
     ['PRE', 'Pra-ujian', 'Pre-test'],
     ['POST', 'Pasca-ujian', 'Post-test'],
@@ -359,6 +369,13 @@ function DEFAULT_CONFIG_() {
     ['posttest_open_minutes_before_end', 30, 'Stage 3: post-test opens in the last N minutes of the final session.'],
     ['posttest_close_hours_after', 48, 'Stage 3: post-test closes this many hours after the final session ends.'],
     ['test_attempts_allowed', 1, 'Stage 3: attempts per participant per phase per workshop.'],
+    ['posttest_requires_attendance', 'TRUE', 'Stage 3: refuse a post-test from somebody with no attendance for that workshop.'],
+    ['show_test_score', 'post_only', 'Stage 3: when a participant sees their own score: post_only, always or never.'],
+    ['likert_points', 5, 'Stage 3: points on the Likert scale. Reverse scoring uses (points + 1) - answer.'],
+    ['item_code_prefix', 'HTPN-I-', 'Prefix of the question id in the item bank.'],
+    ['item_code_digits', 4, 'Digits after the item prefix, e.g. HTPN-I-0001.'],
+    ['response_code_prefix', 'HTPN-R-', 'Prefix of the answer id.'],
+    ['response_code_digits', 7, 'Digits after the answer prefix.'],
     ['followup_days', 90, 'Stage 4: days after workshop completion to send the follow-up survey.'],
     ['followup_reminder_days', 97, 'Stage 4: days after completion to send one reminder.'],
     ['research_export_requires_consent', 'TRUE', 'Stage 6: never export a participant whose consent_research is not Yes.'],
@@ -534,6 +551,84 @@ function DEFAULT_LABELS_() {
     ['err_E_CHECKIN_CLOSED', 'Pendaftaran kehadiran telah ditutup untuk kelas ini.', 'Check-in has closed for this class.', 'all'],
     ['err_E_SESSION_CANCELLED', 'Kelas ini telah dibatalkan.', 'This class was cancelled.', 'all'],
     ['err_E_SESSION_INCOMPLETE', 'Tarikh atau masa kelas ini tidak lengkap. Sila hubungi fasilitator.', 'This class has an incomplete date or time. Please tell the facilitator.', 'all'],
+    ['nav_tests', 'Ujian', 'Tests', 'nav'],
+    ['atab_items', 'Bank Soalan', 'Item bank', 'admin'],
+    ['tests_title', 'Pra-ujian & Pasca-ujian', 'Pre-test & Post-test', 'tests'],
+    ['tests_intro', 'Pra-ujian dijawab sebelum bengkel bermula. Pasca-ujian dijawab pada penghujung bengkel. Kedua-duanya menggunakan soalan yang sama supaya perubahan boleh diukur.', 'The pre-test is taken before the workshop begins and the post-test at the end. Both use the same questions, so the change can be measured.', 'tests'],
+    ['tests_pre', 'Pra-ujian', 'Pre-test', 'tests'],
+    ['tests_post', 'Pasca-ujian', 'Post-test', 'tests'],
+    ['tests_start', 'Mula', 'Start', 'tests'],
+    ['tests_resume', 'Sambung', 'Resume', 'tests'],
+    ['tests_opens_at', 'Dibuka pada', 'Opens', 'tests'],
+    ['tests_closes_at', 'Ditutup pada', 'Closes', 'tests'],
+    ['tests_questions', 'soalan', 'questions', 'tests'],
+    ['tests_submitted_on', 'Dihantar pada', 'Submitted', 'tests'],
+    ['tests_state_open', 'Boleh dijawab sekarang', 'Open now', 'tests'],
+    ['tests_state_not_open', 'Belum dibuka', 'Not open yet', 'tests'],
+    ['tests_state_closed', 'Sudah ditutup', 'Closed', 'tests'],
+    ['tests_state_done', 'Selesai', 'Completed', 'tests'],
+    ['tests_state_no_items', 'Soalan belum disediakan', 'No questions set yet', 'tests'],
+    ['tests_state_no_session', 'Kelas belum dijadualkan', 'No class scheduled yet', 'tests'],
+    ['tests_state_bad_session', 'Tarikh kelas tidak lengkap', 'The class date is incomplete', 'tests'],
+    ['tests_state_needs_attendance', 'Perlu mendaftar hadir dahulu', 'Check in to the class first', 'tests'],
+    ['tests_my_results', 'Keputusan saya', 'My results', 'tests'],
+    ['tests_no_results', 'Tiada keputusan lagi.', 'No results yet.', 'tests'],
+    ['tests_score_hidden', 'Keputusan pra-ujian tidak dipaparkan sehingga pasca-ujian selesai.', 'The pre-test score is not shown until the post-test is done.', 'tests'],
+    ['tests_score', 'Markah pengetahuan', 'Knowledge score', 'tests'],
+    ['tests_change', 'Perubahan', 'Change', 'tests'],
+    ['paper_intro', 'Jawab semua soalan, kemudian tekan Hantar. Anda hanya boleh menghantar sekali.', 'Answer every question, then press Submit. You may only submit once.', 'tests'],
+    ['paper_question', 'Soalan', 'Question', 'tests'],
+    ['paper_answered', 'Dijawab', 'Answered', 'tests'],
+    ['paper_submit', 'Hantar jawapan', 'Submit answers', 'tests'],
+    ['paper_confirm', 'Hantar sekarang? Jawapan tidak boleh diubah selepas dihantar.', 'Submit now? Answers cannot be changed afterwards.', 'tests'],
+    ['paper_unanswered', 'Masih ada soalan yang belum dijawab. Soalan tersebut ditanda merah.', 'Some questions are still unanswered. They are marked in red.', 'tests'],
+    ['paper_kept_locally', 'Jawapan anda disimpan dalam pelayar ini sehingga anda menghantar, jadi halaman yang tersilap tutup tidak akan menghilangkannya.', 'Your answers are kept in this browser until you submit, so closing the page by accident will not lose them.', 'tests'],
+    ['paper_thanks', 'Terima kasih. Jawapan anda telah direkodkan.', 'Thank you. Your answers have been recorded.', 'tests'],
+    ['paper_result_pre', 'Pra-ujian', 'Pre-test', 'tests'],
+    ['paper_result_post', 'Pasca-ujian', 'Post-test', 'tests'],
+    ['paper_leave_warning', 'Jawapan belum dihantar.', 'Your answers have not been submitted.', 'tests'],
+    ['items_title', 'Bank Soalan', 'Item bank', 'admin'],
+    ['items_intro', 'Soalan yang sama digunakan untuk pra-ujian dan pasca-ujian. Soalan yang telah dijawab tidak boleh diubah perkataannya.', 'The same questions are used for the pre-test and the post-test. A question that has been answered can no longer be reworded.', 'admin'],
+    ['items_new', 'Soalan baharu', 'New question', 'admin'],
+    ['items_none', 'Tiada soalan untuk bengkel ini.', 'No questions for this workshop.', 'admin'],
+    ['items_filter', 'Bengkel', 'Workshop', 'admin'],
+    ['items_answered_n', 'jawapan', 'answers', 'admin'],
+    ['items_locked', 'Dikunci', 'Locked', 'admin'],
+    ['items_locked_why', 'Soalan ini telah dijawab. Perkataan dan kunci markah tidak boleh diubah lagi kerana ia akan merosakkan perbandingan pra/pasca. Bersarakan soalan ini dan tambah gantian.', 'This question has been answered. Its wording and scoring key can no longer be changed, because that would break the pre/post comparison. Retire it and add a replacement.', 'admin'],
+    ['items_active', 'Digunakan', 'In use', 'admin'],
+    ['items_retired', 'Bersara', 'Retired', 'admin'],
+    ['i_workshop', 'Bengkel', 'Workshop', 'admin'],
+    ['i_construct', 'Konstruk', 'Construct', 'admin'],
+    ['i_type', 'Jenis soalan', 'Question type', 'admin'],
+    ['i_text_bm', 'Soalan (Bahasa Melayu)', 'Question (Bahasa Melayu)', 'admin'],
+    ['i_text_en', 'Soalan (English)', 'Question (English)', 'admin'],
+    ['i_options', 'Pilihan jawapan', 'Answer options', 'admin'],
+    ['i_options_hint', 'Isi dua hingga lima pilihan. Biarkan kosong yang tidak digunakan.', 'Fill in two to five options. Leave the unused ones blank.', 'admin'],
+    ['i_option', 'Pilihan', 'Option', 'admin'],
+    ['i_correct', 'Jawapan betul', 'Correct answer', 'admin'],
+    ['i_correct_hint', 'Nombor pilihan yang betul, contohnya 2.', 'The number of the correct option, for example 2.', 'admin'],
+    ['i_active', 'Digunakan dalam ujian', 'Used in the test', 'admin'],
+    ['i_reverse', 'Markah songsang', 'Reverse scored', 'admin'],
+    ['i_reverse_hint', 'Tandakan bagi kenyataan negatif, supaya markah tinggi sentiasa bermaksud jawapan positif.', 'Tick this for a negatively worded statement, so that a high score always means a positive answer.', 'admin'],
+    ['i_sort', 'Susunan', 'Order', 'admin'],
+    ['i_likert_note', 'Soalan Likert menggunakan skala 5 mata yang sama. Tiada pilihan perlu diisi.', 'A Likert question uses the same 5-point scale. No options are needed.', 'admin'],
+    ['prog_title', 'Kemajuan ujian', 'Test progress', 'sessions'],
+    ['prog_attended', 'Hadir', 'Attended', 'sessions'],
+    ['prog_pre', 'Pra-ujian', 'Pre-test', 'sessions'],
+    ['prog_post', 'Pasca-ujian', 'Post-test', 'sessions'],
+    ['prog_linked', 'Berpasangan (pra + pasca)', 'Linked (pre + post)', 'sessions'],
+    ['prog_linked_note', 'Angka berpasangan ialah saiz sampel untuk analisis. Ia yang penting.', 'The linked figure is the sample size for the analysis. That is the number that matters.', 'sessions'],
+    ['prog_orphan', 'Menjawab ujian tetapi tiada rekod hadir', 'Sat a test with no attendance record', 'sessions'],
+    ['prog_no_final', 'Tiada kelas ditanda sebagai kelas terakhir bengkel ini, jadi pasca-ujian digantung pada kelas terakhir mengikut nombor sesi.', 'No class is flagged as the final one for this workshop, so the post-test hangs off the last class by session number.', 'sessions'],
+    ['prog_items', 'Soalan aktif', 'Active questions', 'sessions'],
+    ['err_E_TEST_NOT_OPEN', 'Ujian ini belum dibuka.', 'This test is not open yet.', 'all'],
+    ['err_E_TEST_CLOSED', 'Ujian ini telah ditutup.', 'This test has closed.', 'all'],
+    ['err_E_TEST_DONE', 'Anda telah menjawab ujian ini.', 'You have already sat this test.', 'all'],
+    ['err_E_TEST_NO_ITEMS', 'Soalan untuk bengkel ini belum disediakan.', 'The questions for this workshop have not been set yet.', 'all'],
+    ['err_E_TEST_NO_SESSION', 'Belum ada kelas dijadualkan untuk bengkel ini.', 'No class has been scheduled for this workshop yet.', 'all'],
+    ['err_E_TEST_NEEDS_ATTENDANCE', 'Daftar hadir pada kelas bengkel ini sebelum menjawab pasca-ujian.', 'Check in to a class of this workshop before sitting the post-test.', 'all'],
+    ['err_E_TEST_INCOMPLETE', 'Masih ada soalan yang belum dijawab.', 'Some questions are still unanswered.', 'all'],
+    ['err_E_ITEM_LOCKED', 'Soalan ini telah dijawab dan tidak boleh diubah lagi.', 'This question has been answered and can no longer be changed.', 'all'],
 
     ['err_required', 'Medan ini wajib diisi.', 'This field is required.', 'all'],
     ['err_E_BUSY', 'Sistem sedang sibuk kerana ramai pengguna menghantar maklumat pada masa yang sama. Sila cuba lagi dalam beberapa saat.', 'The system is busy because several people are submitting at once. Please try again in a few seconds.', 'all'],
@@ -1031,6 +1126,213 @@ function deleteDemoParticipants() {
 }
 
 /** Small helper: a toast in the Sheet if we are in the Sheet, else a log line. */
+/* ========================================================================== */
+/* A STARTER QUESTION BANK                                                    */
+/*                                                                            */
+/* These are DRAFTS. They are here so that the system can be tested end to    */
+/* end on the day it is installed, and so that HIO has something concrete to  */
+/* argue with rather than a blank sheet.                                      */
+/*                                                                            */
+/* Before the first real cohort sits the pre-test, HIO must review every      */
+/* question for accuracy and wording, and the research team must be content   */
+/* that the Likert items measure what the paper claims they measure. Once a   */
+/* question has been answered it can no longer be reworded, so the review     */
+/* has to happen first. Nothing is seeded automatically: an Admin chooses     */
+/* HIO Admin -> Test data -> Add the starter question bank.                   */
+/* ========================================================================== */
+
+/** The Likert items that are the same for all three workshops. */
+function STARTER_LIKERT_() {
+  return [
+    ['AI literacy', 'Saya boleh menerangkan kepada rakan sekerja apa yang AI generatif boleh dan tidak boleh lakukan.',
+     'I can explain to a colleague what generative AI can and cannot do.', false],
+    ['AI literacy', 'Saya tahu cara menyemak sama ada jawapan yang diberikan oleh alat AI itu tepat.',
+     'I know how to check whether an answer from an AI tool is accurate.', false],
+    ['AI literacy', 'Saya faham risiko privasi apabila maklumat dimasukkan ke dalam alat AI awam.',
+     'I understand the privacy risks of putting information into a public AI tool.', false],
+    ['attitude', 'Alat AI boleh meningkatkan mutu kerja saya.',
+     'AI tools can improve the quality of my work.', false],
+    ['attitude', 'Penggunaan AI dalam kerja hospital lebih banyak mendatangkan risiko berbanding manfaat.',
+     'Using AI in hospital work brings more risk than benefit.', true],
+    ['attitude', 'Saya bersedia mencuba alat AI baharu dalam kerja harian saya.',
+     'I am willing to try new AI tools in my daily work.', false],
+    ['self-efficacy', 'Saya yakin boleh menggunakan alat yang diajar tanpa bantuan.',
+     'I am confident I can use the tools taught without help.', false],
+    ['self-efficacy', 'Saya yakin boleh mengajar rakan sekerja menggunakan alat ini.',
+     'I am confident I could teach a colleague to use these tools.', false],
+    ['self-efficacy', 'Saya yakin boleh menyelesaikan masalah apabila alat tidak berfungsi seperti dijangka.',
+     'I am confident I can work out what to do when a tool does not behave as expected.', false]
+  ];
+}
+
+/** The knowledge questions, which differ by workshop. */
+function STARTER_MCQ_() {
+  return {
+    W1: [
+      ['Apakah yang dimaksudkan dengan "prompt" apabila menggunakan Gemini?',
+       'What is a "prompt" when using Gemini?',
+       [['Arahan atau soalan yang anda berikan kepada alat itu', 'The instruction or question you give the tool'],
+        ['Nama model AI tersebut', 'The name of the AI model'],
+        ['Fail yang dimuat naik', 'A file you upload'],
+        ['Laporan yang dihasilkan', 'The report it produces']], 1],
+      ['NotebookLM menjawab soalan berdasarkan apa?',
+       'What does NotebookLM base its answers on?',
+       [['Keseluruhan internet', 'The whole internet'],
+        ['Sumber yang anda muat naik ke dalam buku nota itu', 'The sources you upload into the notebook'],
+        ['Rekod perubatan hospital', 'The hospital medical records'],
+        ['Data latihan model sahaja', 'The model training data only']], 2],
+      ['Antara berikut, yang manakah TIDAK boleh sekali-kali dimasukkan ke dalam alat AI awam?',
+       'Which of the following must NEVER be put into a public AI tool?',
+       [['Soalan am tentang garis panduan klinikal', 'A general question about a clinical guideline'],
+        ['Draf minit mesyuarat tanpa nama pesakit', 'A draft of meeting minutes with no patient names'],
+        ['Nama, nombor kad pengenalan atau rekod pesakit', 'A patient name, IC number or record'],
+        ['Senarai semak latihan', 'A training checklist']], 3],
+      ['Apakah maksud "hallucination" dalam konteks AI generatif?',
+       'What does "hallucination" mean for generative AI?',
+       [['Alat itu menjadi perlahan', 'The tool becomes slow'],
+        ['Alat itu memberikan jawapan yang kedengaran yakin tetapi salah', 'The tool gives an answer that sounds confident but is wrong'],
+        ['Alat itu enggan menjawab', 'The tool refuses to answer'],
+        ['Alat itu memaparkan imej', 'The tool shows an image']], 2],
+      ['Mengapakah petikan sumber (citation) dalam NotebookLM berguna?',
+       'Why are the source citations in NotebookLM useful?',
+       [['Ia menjadikan jawapan lebih panjang', 'They make the answer longer'],
+        ['Ia membolehkan anda menyemak jawapan terhadap dokumen asal', 'They let you check the answer against the original document'],
+        ['Ia mempercepatkan alat itu', 'They make the tool faster'],
+        ['Ia diperlukan oleh undang-undang', 'They are required by law']], 2],
+      ['Apakah langkah terbaik sebelum menggunakan jawapan AI dalam laporan rasmi?',
+       'What is the best step before using an AI answer in an official report?',
+       [['Menghantarnya terus kerana ia pantas', 'Send it straight on because it is quick'],
+        ['Menyemak fakta terhadap sumber yang boleh dipercayai', 'Check the facts against a trustworthy source'],
+        ['Menukar beberapa perkataan', 'Change a few words'],
+        ['Meminta alat itu menyemak dirinya sendiri', 'Ask the tool to check itself']], 2]
+    ],
+    W2: [
+      ['Apakah yang perlu ditentukan TERLEBIH DAHULU sebelum membina papan pemuka?',
+       'What should be decided FIRST before building a dashboard?',
+       [['Warna carta', 'The chart colours'],
+        ['Keputusan yang hendak disokong oleh papan pemuka itu', 'The decision the dashboard is meant to support'],
+        ['Bilangan carta', 'The number of charts'],
+        ['Jenis fail output', 'The output file type']], 2],
+      ['Carta yang dikemas kini secara automatik apabila data berubah memerlukan apa?',
+       'A chart that updates automatically when the data changes needs what?',
+       [['Imej carta yang ditampal', 'A pasted picture of the chart'],
+        ['Rujukan langsung kepada julat data', 'A live reference to the data range'],
+        ['Fail PDF', 'A PDF file'],
+        ['Cetakan mingguan', 'A weekly printout']], 2],
+      ['Papan pemuka yang memaparkan data agregat peringkat wad patut dikongsi di mana?',
+       'Where should a dashboard showing ward-level aggregate data be shared?',
+       [['Laman awam di internet', 'A public website'],
+        ['Kumpulan WhatsApp jabatan', 'A department WhatsApp group'],
+        ['Google Site yang dihadkan kepada domain hospital', 'A Google Site restricted to the hospital domain'],
+        ['Pemacu peribadi', 'A personal drive']], 3],
+      ['Dalam kadar (rate), apakah peranan penyebut (denominator)?',
+       'In a rate, what is the role of the denominator?',
+       [['Bilangan kes', 'The number of cases'],
+        ['Populasi atau peluang yang dirujuk oleh kes itu', 'The population or opportunities the cases are drawn from'],
+        ['Sasaran prestasi', 'The performance target'],
+        ['Tempoh masa sahaja', 'The time period only']], 2]
+    ],
+    W3: [
+      ['Dalam Apps Script, apakah maksud "Execute as: me"?',
+       'In Apps Script, what does "Execute as: me" mean?',
+       [['Setiap pengguna menjalankan skrip dengan kebenaran mereka sendiri', 'Each user runs the script with their own permissions'],
+        ['Skrip berjalan dengan kebenaran pemilik, bukan pengguna', 'The script runs with the owner permissions, not the user'],
+        ['Skrip hanya berjalan untuk pentadbir', 'The script only runs for administrators'],
+        ['Skrip tidak memerlukan kebenaran', 'The script needs no permissions']], 2],
+      ['Mengapakah LockService digunakan semasa menulis ke dalam Sheet?',
+       'Why is LockService used when writing to a Sheet?',
+       [['Untuk menjadikan skrip lebih pantas', 'To make the script faster'],
+        ['Untuk menghalang dua penulisan serentak daripada bertindih', 'To stop two simultaneous writes from clashing'],
+        ['Untuk menyulitkan data', 'To encrypt the data'],
+        ['Untuk menyimpan tetapan', 'To store settings']], 2],
+      ['Apakah yang tidak sekali-kali patut disimpan dalam aplikasi web latihan seperti ini?',
+       'What should never be stored in a training web app like this one?',
+       [['Kod peserta', 'A participant code'],
+        ['Tarikh kelas', 'A class date'],
+        ['Data pesakit yang boleh dikenal pasti', 'Patient identifiable data'],
+        ['Markah ujian', 'A test score']], 3],
+      ['Apakah tujuan utama log audit?',
+       'What is the main purpose of an audit log?',
+       [['Menjimatkan ruang simpanan', 'To save storage space'],
+        ['Merekodkan siapa menukar apa dan bila', 'To record who changed what and when'],
+        ['Mempercepatkan aplikasi', 'To speed up the app'],
+        ['Menggantikan sandaran', 'To replace backups']], 2]
+    ]
+  };
+}
+
+/**
+ * Adds the starter questions to the item bank. Safe to run twice: a question
+ * whose English wording already exists for that workshop is skipped, so no
+ * duplicates appear and nothing already answered is touched.
+ */
+function seedStarterItems() {
+  var ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { ui = null; }
+  if (ui) {
+    var answer = ui.alert('Add the starter question bank?',
+      'This adds about 41 DRAFT questions to the item bank for W1, W2 and W3.\n\n' +
+      'They are a starting point, not an approved instrument. Review every one ' +
+      'before a real cohort sits the pre-test: once a question has been ' +
+      'answered its wording can no longer be changed.\n\nContinue?',
+      ui.ButtonSet.YES_NO);
+    if (answer !== ui.Button.YES) { return; }
+  }
+
+  var email = getActiveEmail_() || getOwnerEmail_();
+  var added = 0, skipped = 0;
+
+  withLock_(function () {
+    var existing = {};
+    readTable_(SHEET.ITEMS).objects.forEach(function (r) {
+      existing[str_(r.workshop).toUpperCase() + '||' + str_(r.item_text_en).toLowerCase()] = 1;
+    });
+
+    var mcq = STARTER_MCQ_();
+    var likert = STARTER_LIKERT_();
+    var now = new Date();
+
+    ['W1', 'W2', 'W3'].forEach(function (w) {
+      var order = 0;
+
+      (mcq[w] || []).forEach(function (q) {
+        order += 10;
+        var key = w + '||' + String(q[1]).toLowerCase();
+        if (existing[key]) { skipped++; return; }
+        var options = q[2].map(function (o) { return { bm: o[0], en: o[1] }; });
+        appendObject_(SHEET.ITEMS, {
+          item_id: nextItemId_(), workshop: w, construct: 'knowledge',
+          item_text_bm: q[0], item_text_en: q[1], type: 'MCQ',
+          options_json: JSON.stringify(options), correct_option: String(q[3]),
+          active: 'Yes', reverse_scored: 'No', sort_order: order,
+          created_by: email, created_at: now, retired_at: ''
+        });
+        added++;
+      });
+
+      likert.forEach(function (q) {
+        order += 10;
+        var key = w + '||' + String(q[2]).toLowerCase();
+        if (existing[key]) { skipped++; return; }
+        appendObject_(SHEET.ITEMS, {
+          item_id: nextItemId_(), workshop: w, construct: q[0],
+          item_text_bm: q[1], item_text_en: q[2], type: 'Likert5',
+          options_json: '', correct_option: '',
+          active: 'Yes', reverse_scored: q[3] ? 'Yes' : 'No', sort_order: order,
+          created_by: email, created_at: now, retired_at: ''
+        });
+        added++;
+      });
+    });
+
+    logAudit_('ITEM_SEED', SHEET.ITEMS, '', { added: added, skipped: skipped });
+    return true;
+  });
+
+  toast_('Starter questions: ' + added + ' added, ' + skipped + ' already there.');
+  return { added: added, skipped: skipped };
+}
+
 function toast_(message) {
   try { SpreadsheetApp.getActive().toast(message, 'HIO Training System', 10); }
   catch (e) { console.log(message); }
