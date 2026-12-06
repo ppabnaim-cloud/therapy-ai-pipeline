@@ -56,6 +56,13 @@ html, body {
        border-bottom: 3px solid transparent; }
 .tab.active { color: #fff; border-bottom-color: #ffd54f; }
 
+/* The Admin panel's own tab strip wraps onto a second line rather than
+   scrolling sideways. Stage 5 took it to nine tabs, which runs off the right
+   of a 1280px screen in Bahasa Melayu, and a tab nobody can see is a tab
+   nobody uses. Wrapping copes with any number of tabs in any language;
+   shortening the words only buys room until the next stage. */
+.tabs.wrap { flex-wrap: wrap; overflow-x: visible; }
+
 /* On a narrow phone the tab bar must not need a sideways swipe to reach the
    last tab: a tab nobody can see is a tab nobody uses. The labels are short
    (they live in the Labels sheet, keys nav_*), and the padding tightens here. */
@@ -269,6 +276,123 @@ tr:last-child td { border-bottom: 0; }
                 display: block; margin-top: 4px; }
 
 .req { color: var(--bad); font-weight: 700; }
+
+/* ========================================================================
+   Stage 5: the dashboard.
+
+   THE CHART COLOURS ARE NOT A MATTER OF TASTE. They were run through a
+   colour-vision validator against this app's white card surface, and these
+   are the values that passed. Before changing any of them, re-run that
+   check: a pair that looks different to you may be identical to a colleague
+   with deuteranopia, which is roughly one man in twelve.
+
+     --viz-1  #0079a3  categorical slot 1
+     --viz-2  #c2570f  categorical slot 2 -- worst-case CVD separation from
+                       slot 1 is Delta E 18.0, comfortably above the 8 floor,
+                       and 26.8 for normal vision against a floor of 15
+     --viz-pre / --viz-post   one hue, two shades, for the before-and-after
+                       dumbbell. Both are steps of the teal ramp below.
+
+   Magnitude bars use ONE hue. Colouring each bar darker-where-bigger would
+   spend the only free channel on information the bar length already carries.
+   The funnel is ordered, which would normally earn an ordinal ramp, but
+   eight steps cannot all clear the 2:1 contrast floor against white, so the
+   funnel keeps one hue and lets row order and bar length carry the sequence.
+   ===================================================================== */
+
+:root {
+  --viz-1:     #0079a3;
+  --viz-2:     #c2570f;
+  --viz-bar:   #0c7fa4;   /* single-hue magnitude fill */
+  --viz-track: #e3eef3;   /* the unfilled part of a meter */
+  --viz-pre:   #73bcd4;   /* dumbbell, before */
+  --viz-post:  #075474;   /* dumbbell, after  */
+  --viz-grid:  #e7ebee;   /* hairline, one shade off the card */
+  --viz-axis:  #c2c9ce;
+}
+
+/* ---------- the hero figure and its meter ------------------------------ */
+.hero { text-align: left; padding: 4px 0 2px; }
+.hero-num { font-size: 48px; line-height: 1.05; font-weight: 700; color: var(--teal-dark);
+            letter-spacing: -0.5px; }
+.hero-num.under { color: var(--bad); }
+.hero-sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+
+.meter { position: relative; height: 14px; border-radius: 7px; background: var(--viz-track);
+         margin: 12px 0 6px; overflow: visible; }
+.meter-fill { height: 100%; border-radius: 7px; background: var(--viz-bar); }
+/* The target is a rule across the track, not a colour change: "85%" is a
+   line somebody drew, and it should look like one. */
+.meter-target { position: absolute; top: -4px; bottom: -4px; width: 2px;
+                background: var(--ink); }
+.meter-target span { position: absolute; top: -17px; left: 50%; transform: translateX(-50%);
+                     font-size: 11px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+
+/* ---------- meter list: a name, a bar and a figure per row ------------- */
+.mlist { margin: 6px 0 0; }
+.mrow { padding: 8px 0; border-top: 1px solid var(--viz-grid); }
+.mrow:first-child { border-top: 0; }
+.mname { font-size: 14px; font-weight: 600; }
+.mbar { position: relative; height: 10px; border-radius: 5px; background: var(--viz-track);
+        margin: 6px 0 4px; }
+.mfill { height: 100%; border-radius: 5px; background: var(--viz-bar); }
+.mfill.flag { background: var(--viz-2); }
+.mtarget { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--viz-axis); }
+.mfig { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mfig strong { color: var(--ink); }
+
+/* ---------- the funnel ------------------------------------------------- */
+.funnel .mfill { background: var(--viz-bar); }
+
+/* ---------- dumbbell: before and after, one hue in two shades ---------- */
+.db-row { padding: 10px 0; border-top: 1px solid var(--viz-grid); }
+.db-row:first-of-type { border-top: 0; }
+.db-name { font-size: 14px; font-weight: 600; }
+.db-track { position: relative; height: 22px; margin: 8px 0 2px; }
+/* the axis the two dots sit on */
+.db-track::before { content: ''; position: absolute; left: 0; right: 0; top: 10px;
+                    height: 1px; background: var(--viz-grid); }
+.db-line { position: absolute; top: 9px; height: 3px; border-radius: 2px;
+           background: var(--viz-pre); }
+.db-dot { position: absolute; top: 4px; width: 14px; height: 14px; border-radius: 50%;
+          margin-left: -7px; box-shadow: 0 0 0 2px var(--white); }
+.db-dot.pre  { background: var(--viz-pre); }
+.db-dot.post { background: var(--viz-post); }
+.db-fig { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.db-fig strong { color: var(--ink); }
+.db-fig .up   { color: var(--good); font-weight: 700; }
+.db-fig .down { color: var(--bad); font-weight: 700; }
+.db-axis { display: flex; justify-content: space-between; font-size: 11px;
+           color: var(--muted); border-top: 1px solid var(--viz-axis); padding-top: 3px;
+           margin-top: 2px; }
+
+/* ---------- legend ----------------------------------------------------- */
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 2px 0 8px; font-size: 13px;
+          color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+
+/* ---------- data quality ----------------------------------------------- */
+.dq-group { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 14px; }
+.dq-group:first-of-type { border-top: 0; margin-top: 4px; padding-top: 0; }
+.dq-check { padding: 8px 0 8px 12px; border-left: 3px solid var(--line); margin: 8px 0; }
+.dq-check.critical { border-left-color: var(--bad);  background: #fdeceb; }
+.dq-check.warning  { border-left-color: var(--warn); background: #fdf6ea; }
+.dq-check.info     { border-left-color: var(--teal); background: var(--teal-pale); }
+.dq-check h4 { margin: 0 0 2px; font-size: 14px; }
+.dq-items { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted);
+            word-break: break-word; }
+.dq-fix { font-size: 13px; margin: 6px 0 0; }
+.dq-fix strong { color: var(--teal-dark); }
+
+/* A chart's table twin. Every figure on this screen is readable without
+   colour, and this is the plain way to read it. */
+.vtable { width: 100%; border-collapse: collapse; font-size: 13.5px;
+          font-variant-numeric: tabular-nums; }
+.vtable th, .vtable td { text-align: left; padding: 6px 8px;
+                         border-bottom: 1px solid var(--viz-grid); }
+.vtable th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.vtable td.num, .vtable th.num { text-align: right; }
 
 /* ---------- wider screens ------------------------------------------------ */
 @media (min-width: 640px) {

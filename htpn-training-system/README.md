@@ -28,6 +28,8 @@ with dual consent, pseudonymous participant codes, audit log, lock-protected wri
 | `Feedback.gs` | Per-class feedback, and the rules that keep it unattributed | ~260 |
 | `Outputs.gs` | The output register and the baseline rule | ~380 |
 | `Followup.gs` | The 90-day survey, the nightly sweep, the reminder e-mails | ~520 |
+| `Dashboard.gs` | The 85% target, coverage, the funnel, pre/post gain, the HR headcount | ~430 |
+| `DataQuality.gs` | Thirty-three checks, in six groups, with a severity and a remedy each | ~430 |
 | `Index.html` | The single page the browser loads | 50 |
 | `Styles.html` | The look. Mobile-first CSS | ~290 |
 | `QrJs.html` | A QR code encoder written from scratch, so no token leaves the hospital | ~590 |
@@ -36,10 +38,11 @@ with dual consent, pseudonymous participant codes, audit log, lock-protected wri
 | `docs/STAGE2_TEST_CHECKLIST.md` | Stage 2 test run with five dummy users | — |
 | `docs/STAGE3_TEST_CHECKLIST.md` | Stage 3 test run with five dummy users | — |
 | `docs/STAGE4_TEST_CHECKLIST.md` | Stage 4 test run with five dummy users | — |
+| `docs/STAGE5_TEST_CHECKLIST.md` | Stage 5 test run with five dummy users | — |
 
 Read the files in this order if you are new: `Code.gs`, `Core.gs`, `Setup.gs`, `Auth.gs`,
 `Participants.gs`, `Admin.gs`, `Sessions.gs`, `Tests.gs`, `Feedback.gs`, `Outputs.gs`,
-`Followup.gs`, then the HTML files. `QrJs.html` is the one
+`Followup.gs`, `Dashboard.gs`, `DataQuality.gs`, then the HTML files. `QrJs.html` is the one
 file you can safely ignore: it is a self-contained implementation of the QR standard and
 contains nothing specific to this programme.
 
@@ -191,6 +194,27 @@ long and accept that the last tab needs a sideways swipe:
 | `nav_checkin` | Daftar Hadir | Hadir |
 | `nav_feedback` | Maklum Balas | Maklum |
 | `nav_outputs` | Hasil Kerja | Hasil |
+
+---
+
+### 2.9 Before the first management report (Stage 5)
+
+1. **Get the HR establishment file** and paste it into the `StaffDenominator`
+   sheet: one row per department and cadre, with a headcount and an `as_of_date`.
+   **Replace** the previous month's rows; do not append below them.
+2. **HIO Admin → Stamp this month's HR headcount.** This fills in who pasted it and
+   when. It never changes a figure, and re-running it cannot rewrite history.
+3. **Decide what "trained" means** and set `target_definition` in Config to
+   `registered`, `attended_any` (the default) or `completed_workshop`. Write the
+   decision down somewhere outside this system too; it belongs in the protocol.
+4. **Open Admin → Kualiti Data / Data Quality and clear everything marked
+   Critical.** Those are figures that are wrong now, not housekeeping.
+5. Only then read Admin → Papan Pemuka / Dashboard.
+
+**If you are upgrading an existing deployment**, add two script files, `Dashboard`
+and `DataQuality`, alongside the replaced ones, and run **HIO Admin → 1. Create or
+repair sheets**. No sheet gains a column in Stage 5: the dashboard reads what the
+earlier stages already wrote.
 
 ---
 
@@ -534,6 +558,146 @@ Do not put this number in a management report without the sentence that goes wit
 
 ---
 
+## 3D. The dashboard and the data quality panel (Stage 5)
+
+### "Trained" is a definition, not a fact
+
+The programme's target is to train 85% of HTPN clinical staff. Before that
+sentence can become a number, somebody has to decide what counts as trained, and
+the three reasonable answers give three different numbers from the same data:
+
+| `target_definition` | Counts | On the Stage 5 test cohort |
+|---|---|---|
+| `registered` | Everybody with a participant record | 33.3% |
+| `attended_any` *(default)* | Checked in to at least one class | 26.7% |
+| `completed_workshop` | Checked in to the final class of a workshop | 20.0% |
+
+Those three figures come from one unchanged dataset. The system therefore prints
+the definition in force **beside the number, every time**, and the automated test
+suite asserts that it does. The default is `attended_any`; `completed_workshop` is
+the strictest and the closest to what "trained" means in plain English.
+
+If you quote 85% progress to anybody — management, a ministry return, a reviewer —
+quote the definition with it. Change it in Config, not in code.
+
+### The numerator and the denominator come from different places
+
+The numerator is this system's own attendance data. The denominator is the HR
+establishment file, pasted into the `StaffDenominator` sheet. The two name
+departments independently, and nothing makes them agree, so three things can go
+wrong and all three are reported rather than hidden:
+
+- **a department with trainees and no HR headcount** — those people are silently
+  missing from the overall percentage. Reported as *critical*.
+- **more trained than the department has staff** — the names do not match, or the
+  headcount is stale. Reported as *critical*, and the row's bar turns orange with
+  the words beside it.
+- **two `as_of_date` values in the sheet** — somebody appended this month's file
+  below last month's instead of replacing it, so the denominator is double-counted.
+  Reported as a *warning*.
+
+The HR file is pasted into the sheet rather than uploaded through the app. That is
+deliberate: an establishment file is twenty to forty rows, pasting takes seconds and
+any clerk can do it, while a row-at-a-time web form would take twenty minutes a
+month and invite typing errors. The app's job is to check what was pasted.
+**HIO Admin → Stamp this month's HR headcount** then records who pasted it and
+when, without touching a single figure.
+
+### The funnel counts people, never rows
+
+Registered → attended → pre-test → post-test → **paired** → feedback → output →
+follow-up. Each stage counts distinct participant codes and is a subset of the
+first, so the bars can only shrink. Two attendance rows for one person count once,
+and the suite tests exactly that.
+
+The stage that matters for the research is **paired**: people with both a pre-test
+and a post-test for the same workshop. It is usually the narrowest part of the
+funnel and it is the denominator of every gain figure on the screen.
+
+### Gain is calculated on paired participants only
+
+A "gain" computed from everyone who sat the pre-test and everyone who sat the
+post-test is not a gain — it is the difference between two different groups of
+people. `gainForWorkshop_` therefore uses only those who sat both, reports
+`pre_only` and `post_only` separately, and the suite asserts every measure uses the
+paired n.
+
+Knowledge is a percentage and the other three constructs are means on the 1–5
+Likert scale, so they are drawn as two blocks with their own axes. Putting a
+percentage and a 1–5 mean on one axis would say nothing true.
+
+Below `dashboard_min_paired` (default 5) the figures carry a warning but are still
+shown. Hiding a number that is visible in the Sheet anyway only teaches people to
+go round the app.
+
+### How the charts were chosen, and why there is no pie chart
+
+No charting library is loaded, because none can be: the page is served by Apps
+Script inside the hospital and nothing may be fetched from outside it. Every chart
+is plain `<div>`s and CSS widths. The forms were chosen by the job the reader has:
+
+| The reader must… | Form used |
+|---|---|
+| read one ratio against a limit | hero figure + meter, with the 85% line drawn across the track |
+| compare many ratios, each against its own whole | meter list — name, bar, figure per row, worst first |
+| read an ordered set of counts | ranked bars, one hue |
+| see before and after for each measure | dumbbell — one hue in two shades |
+
+The chart colours are not a matter of taste. They were run through a colour-vision
+validator against this app's white card surface:
+
+- the two categorical slots (`#0079a3`, `#c2570f`) separate by ΔE 18.0 under
+  protanopia against a floor of 8, and 26.8 for normal vision against a floor of 15
+- magnitude bars use **one** hue. Colouring each bar darker-where-bigger would
+  spend the only free channel on information the bar length already carries
+- the funnel is an ordered set, which would normally earn a light-to-dark ordinal
+  ramp, but **eight steps cannot all clear the 2:1 contrast floor against white** —
+  the validator says so — so the funnel keeps one hue and lets row order and bar
+  length carry the sequence
+
+Before changing any of those values, re-run that check. A pair that looks different
+to you may be identical to a colleague with deuteranopia, which is roughly one man
+in twelve.
+
+Every chart has a plain-table twin behind **Papar sebagai jadual / Show as a
+table**, so no figure on the screen is reachable only through colour. The toggle
+redraws from data already in hand: no second trip to the server.
+
+### The data quality panel
+
+Thirty-three checks in six groups. Each reports a count, up to twenty-five of the
+records at fault, and one line saying what to do — because a list of broken record
+ids with no instruction is not a panel, it is a complaint. A check with nothing to
+report is shown as a green zero, not hidden: an Admin needs to see that it ran.
+
+| Severity | Means |
+|---|---|
+| **Critical** | A number on the dashboard is wrong *right now*, or data that should not exist does. Fix before the next management report. |
+| **Warning** | Probably wrong, or will become wrong if ignored. Look at it this week. |
+| **For information** | Expected during a running programme. Shown so nobody mistakes it for a problem, and so its size is known. |
+
+Severity is never carried by colour alone — the word is printed in the badge.
+
+The last group is a **privacy sweep** over every free-text column in the system. It
+looks for anything shaped like a MyKad number (both the dashed and the plain
+12-digit form), anything that might be a patient reference, and an email address in
+a sheet meant to carry codes only. The patient-reference check is a heuristic and
+is deliberately over-sensitive: it will flag ordinary reference numbers too. That is
+the right way round. A human glancing at a short list of maybes costs minutes; a
+patient identifier in a training database costs a great deal more.
+
+Four kinds of column are deliberately **not** swept, and the reasons are written
+above `DQ_FREE_TEXT_()`: provenance columns that hold a staff email by design; the
+Labels, Lists and Config sheets, which are settings rather than data; the
+Participants sheet's name and email, which are what that sheet is for; and the
+AuditLog, because sweeping the record of what happened would flag the sweep's own
+findings and invite somebody to edit the log. A test in the Stage 5 suite fails if a
+later stage adds a free-text column and forgets to sweep it.
+
+Reading the panel is itself audited (`VIEW_DATA_QUALITY`).
+
+---
+
 ## 4. Deliberate departures from the specification
 
 Each one is additive — nothing specified was removed, and the specified column order is
@@ -562,6 +726,10 @@ preserved by appending new columns at the end of each table.
 | `Outputs` | baseline fields enforced rather than merely present | The specified columns allowed a result with no baseline. See the baseline rule in section 3C. |
 | New Config | `followup_send_enabled`, `followup_close_days`, `followup_emails_per_run`, `outputs_require_baseline` | E-mail must ship off so a test run cannot write to real staff; the survey must close eventually; a night's sending must be capped below the Workspace quota; and switching off the baseline rule must be a deliberate, visible act. |
 | Feedback summary | unattributed and shuffled for facilitators, audited for Admins | Not specified. Without it, honest feedback about a facilitator stops arriving once people work out who reads it. |
+| New Config | `target_definition` | The specification names an 85% target but not what counts as trained. The three reasonable answers differ by thirteen percentage points on the same data, so the choice is made explicit, stored, and printed beside every figure it produces. |
+| New Config | `denominator_stale_days`, `dashboard_min_paired` | An HR headcount nobody has refreshed is the quietest way for a dashboard to go wrong; and a gain computed from three people should say so on its face. |
+| Dashboard | gain uses paired participants only | Not specified. A change computed across two different groups of people is not a change, and this is the single easiest way for a training evaluation to overstate itself. |
+| Data quality | severities, remedies, and a privacy sweep | The specification asks for a data quality panel. A panel that lists broken record ids without saying what to do about them does not get used, so each check carries one line of instruction. |
 
 `grade` is stored as free text rather than a dropdown: MOH grade codes vary by scheme and
 change over time, and an incomplete seeded list would force staff into a wrong value.
@@ -576,8 +744,8 @@ change over time, and an incomplete seeded list would force staff into a wrong v
 | 2 | Sessions, rotating QR check-in, facilitator view | **Delivered** |
 | 3 | Item bank, pre/post tests with timing rules, automatic scoring | **Delivered** |
 | 4 | Feedback, outputs with baseline enforcement, 90/97-day follow-up e-mails | **Delivered** |
-| 5 | Admin dashboard and data quality panel | Next |
-| 6 | Management and research exports, auto-generated data dictionary | |
+| 5 | Admin dashboard and data quality panel | **Delivered** |
+| 6 | Management and research exports, auto-generated data dictionary | Next |
 
 Stage 1 already seeds the Config keys that Stages 2–4 read
 (`checkin_token_seconds`, `pretest_open_hours_before`, `posttest_open_minutes_before_end`,
@@ -599,6 +767,10 @@ Stage 1 already seeds the Config keys that Stages 2–4 read
 | Grant Admin or Facilitator | Add a row to `Roles`, or use the Admin panel in the web app. |
 | Check what happened | `AuditLog` sheet, or the Admin panel's *Audit Log* tab. |
 | A column or tab was deleted by accident | **HIO Admin → 1. Create or repair sheets**. Data in other columns is untouched. |
+| Load this month's HR headcount | Paste it into `StaffDenominator`, replacing the old rows, then **HIO Admin → Stamp this month's HR headcount**. |
+| Change what counts as trained | `target_definition` in `Config`. The dashboard will say which one is in force. |
+| Change when the headcount is called stale | `denominator_stale_days` in `Config`. |
+| Check the figures before a report | **Admin → Kualiti Data**. Clear everything marked Critical first. |
 | Run the follow-up sweep by hand | **HIO Admin → 90-day follow-up → Run the sweep now**. Safe to run twice: it repeats nothing. |
 | Start or stop follow-up e-mails | Set `followup_send_enabled` in `Config`, then install or remove the daily trigger from the same menu. |
 | Change when the follow-up opens, reminds or closes | `followup_days`, `followup_reminder_days`, `followup_close_days` in `Config`. |
@@ -617,8 +789,8 @@ Everything below was run by machine before delivery. It is not a substitute for 
 checklists, which exercise the parts only Google can provide: real authentication, real
 concurrency, real phones, and the Sheet's own dropdown validation.
 
-**226 automated checks pass** across Stages 1–4, plus a cross-reference pass over every
-label key, dropdown list, Config key and server function the browser calls, plus 17
+**286 automated checks pass** across Stages 1–5, plus a cross-reference pass over every
+label key, dropdown list, Config key and server function the browser calls, plus 25
 screens rendered in a real browser with zero console errors.
 
 ### Stage 1 — 63 checks pass
@@ -758,6 +930,68 @@ Three were found by reading, three by rendering:
 6. *(rendering)* The five-tab bar measured 491 px against a 390 px phone, so **the last tab
    sat entirely off-screen** behind a sideways swipe. Three Bahasa Melayu tab labels were
    shortened and the padding tightened below 430 px; the bar now measures exactly 390 px.
+
+### Stage 5 — 60 further checks pass
+
+Among them:
+
+- the same unchanged cohort reads **33.3%, 26.7% or 20.0%** under the three target
+  definitions, and the suite asserts all three figures
+- a definition nobody recognises, typed into Config by hand, falls back to the
+  default rather than crashing the dashboard
+- the shortfall is expressed in **people** (18), not percentage points
+- withdrawing a participant removes them from the numerator; cancelling a class
+  removes the people who only attended it
+- with no HR headcount the percentage is **null** — not zero, not 100
+- a department with trainees but no HR headcount still appears on the dashboard,
+  marked, and is reported as critical by name
+- more trained than staff is caught, flagged on the row, and reported as critical
+- the funnel counts 8 people from 15 attendance rows, so it is counting people
+- the gain uses the 5 paired participants, with 1 pre-only and 1 post-only reported
+  separately, and every measure asserted to use n=5
+- a workshop nobody has tested reports `paired: 0` and null figures, not a false zero
+- all 33 checks are asserted to carry a severity, a title label **and** a
+  "what to do" label — a check with no remedy fails the suite
+- the privacy sweep finds a MyKad number in both forms, finds a stray email, raises
+  a possible patient reference as a *maybe*, and produces **no false positives**
+  across the entire seeded question bank
+- a test walks the schema and **fails if any free-text column is not swept**, with
+  the out-of-scope columns listed and reasoned one by one
+- stamping the HR upload fills provenance on 2 rows and a second run stamps 0
+- a participant and a facilitator are both refused the dashboard, the data quality
+  panel and the headcount screen
+- nothing in the dashboard reply contains an `@moh.gov.my` address or a participant
+  name, and no `Date` object escapes into any of the three replies
+
+### Defects found while building Stage 5, and fixed
+
+1. The privacy sweep missed three columns a person can type into —
+   `Participants.department`, `StaffDenominator.department` and `Outputs.link`.
+   Found by the schema-walking test described above, which now guards against the
+   same omission in Stage 6.
+2. *(rendering)* The Admin tab strip reached nine tabs and ran off the right of a
+   1280 px screen in Bahasa Melayu, leaving the last tab behind a sideways scroll.
+   The strip now wraps. Wrapping copes with any number of tabs in any language;
+   shortening the words would only buy room until the next stage.
+3. *(rendering)* The data quality panel's three counts at the top of the screen
+   counted **findings** while the line beside them counted **checks**, so the panel
+   read "18" next to "26 / 33" with nothing to say the two numbers were in different
+   units. Each count now states how many checks its findings came from: *Amaran 18,
+   dalam 4 pemeriksaan*. Only found by reading the rendered screen as a user would;
+   every underlying number was already correct.
+
+### The chart palette
+
+Checked with a colour-vision validator against this app's white card surface, not
+by eye:
+
+- categorical slots `#0079a3` and `#c2570f`: worst-case CVD ΔE **18.0** (protan)
+  against a floor of 8, normal-vision ΔE **26.8** against a floor of 15, both above
+  3:1 contrast on white
+- the six-step teal ramp passes monotone lightness, a minimum step gap, single-hue
+  spread (13°) and the 2:1 light-end floor
+- an **eight**-step ramp for the funnel was tried and **failed** the light-end
+  floor at 1.63:1, which is why the funnel uses one hue
 
 ### The QR encoder
 

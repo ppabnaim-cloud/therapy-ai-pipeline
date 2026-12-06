@@ -22,7 +22,7 @@ var APP = {
   lang : 'bm',
   view : 'home',
   busy : false,
-  adminTab : 'roles',
+  adminTab : 'dashboard',
   // Stage 2 working state
   checkin : { sessions: null, picked: '', pending: null },
   sessions: { list: null, editing: null },
@@ -34,6 +34,12 @@ var APP = {
   fb      : { sessions: null, editing: null, done: false },
   fu      : { list: null, editing: null, done: false },
   outputs : { list: null, editing: null, is_staff: false, require_baseline: true },
+  // Stage 5 working state. `table` is the chart/table toggle: every chart on
+  // the dashboard has a plain-table twin, so no figure is reachable only
+  // through colour.
+  dash    : { data: null, table: false },
+  den     : { data: null },
+  dq      : { data: null },
   run     : { id: '', data: null, offset: 0, lastCode: '', poll: null, tick: null }
 };
 
@@ -1045,18 +1051,20 @@ function downloadText(filename, text, mime) {
 
 function renderAdmin() {
   var tabs = [
+    { id: 'dashboard', label: 'atab_dashboard' },
+    { id: 'quality', label: 'admin_tab_quality' },
+    { id: 'denominator', label: 'atab_denominator' },
     { id: 'roles', label: 'admin_tab_roles' },
     { id: 'participants', label: 'admin_tab_participants' },
     { id: 'items', label: 'atab_items' },
     { id: 'followup', label: 'atab_followup' },
     { id: 'audit', label: 'admin_tab_audit' },
-    { id: 'quality', label: 'admin_tab_quality' },
     { id: 'system', label: 'admin_tab_system' }
   ];
   $('view').innerHTML =
     '<div class="card">' +
       '<h2>' + esc(t('admin_title')) + '</h2>' +
-      '<div class="tabs" style="background:#eef2f5;border-radius:8px;margin:8px 0 4px">' +
+      '<div class="tabs wrap" style="background:#eef2f5;border-radius:8px;margin:8px 0 4px">' +
         tabs.map(function (x) {
           return '<button type="button" class="tab' +
             (x.id === APP.adminTab ? ' active' : '') + '" data-atab="' + x.id +
@@ -1088,6 +1096,19 @@ function loadAdminTab() {
     if (APP.items.editing) { return renderItemForm(); }
     body.innerHTML = adminItemsHtml();
     loadItemBank();
+  } else if (APP.adminTab === 'dashboard') {
+    body.innerHTML = '<p class="muted">' + esc(t('loading')) + '</p>';
+    srv('apiAdminDashboard').then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      APP.dash.data = res.data;
+      renderDashboard();
+    });
+  } else if (APP.adminTab === 'denominator') {
+    srv('apiAdminDenominator').then(function (res) {
+      if (!res || !res.ok) { return showServerError(res); }
+      APP.den.data = res.data;
+      body.innerHTML = denominatorHtml(res.data);
+    });
   } else if (APP.adminTab === 'followup') {
     body.innerHTML = adminFollowUpHtml();
     loadAdminFollowUp();
@@ -1099,7 +1120,8 @@ function loadAdminTab() {
   } else if (APP.adminTab === 'quality') {
     srv('apiAdminDataQuality').then(function (res) {
       if (!res || !res.ok) { return showServerError(res); }
-      body.innerHTML = adminQualityHtml(res.data);
+      APP.dq.data = res.data;
+      body.innerHTML = qualityHtml(res.data);
     });
   } else {
     srv('apiAdminSystemStatus').then(function (res) {
@@ -1222,23 +1244,425 @@ function adminAuditHtml(entries) {
     '</tbody></table></div>';
 }
 
-function adminQualityHtml(d) {
-  var blocks = (d.checks || []).map(function (c) {
-    var n = (c.items || []).length;
-    return '<div style="margin:10px 0">' +
-      '<span class="pill ' + (n ? 'bad' : 'ok') + '">' + n + '</span> ' +
-      '<strong>' + esc(t(c.key)) + '</strong>' +
-      (n ? '<div class="muted small" style="margin-top:4px">' +
-            esc(c.items.slice(0, 25).join(' · ')) +
-            (n > 25 ? ' …' : '') + '</div>' : '') +
+/* ==========================================================================
+   STAGE 5: THE DASHBOARD
+
+   Every chart here is drawn with plain <div>s and CSS widths. No chart
+   library is loaded, because none can be: this page is served by Apps Script
+   inside the hospital and nothing may be fetched from outside it. That turns
+   out to be no great loss. Each form below was chosen for the job the reader
+   has to do, which is also why there is no pie chart anywhere:
+
+     one ratio against a limit   -> a hero figure and a meter
+     many ratios, one per row    -> a meter list, worst first
+     an ordered set of counts    -> ranked bars, one hue
+     a before-and-after per item -> a dumbbell, one hue in two shades
+
+   Every one of them has a plain-table twin behind the "Show as a table"
+   button, so no figure on this screen is reachable only through colour.
+   ========================================================================== */
+
+/** Clamp a percentage to something that can be a CSS width. */
+function barWidth(pct) {
+  var n = Number(pct);
+  if (isNaN(n) || n < 0) { return 0; }
+  return n > 100 ? 100 : Math.round(n * 10) / 10;
+}
+
+/** A number with a thousands separator, for a figure somebody will read out. */
+function human(n) {
+  return String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function renderDashboard() {
+  var d = APP.dash.data;
+  var body = $('adminBody');
+  if (!body) { return; }
+  if (!d) { body.innerHTML = '<p class="muted">' + esc(t('loading')) + '</p>'; return; }
+
+  body.innerHTML =
+    dashTargetHtml(d) +
+    dashCoverageHtml(d) +
+    dashFunnelHtml(d) +
+    dashGainHtml(d) +
+    dashActivityHtml(d) +
+    '<p class="muted small" style="margin-top:14px">' + esc(t('dash_generated')) +
+      ': ' + esc(d.generated_at) + '</p>' +
+    '<button type="button" class="btn ghost" data-act="dash-table">' +
+      esc(APP.dash.table ? t('dash_chart_view') : t('dash_table_view')) + '</button> ' +
+    '<button type="button" class="btn ghost" data-act="reload-admin">' +
+      esc(t('btn_refresh')) + '</button>';
+}
+
+/* ---------- 1. the hero figure: the 85% target ------------------------- */
+
+function dashTargetHtml(d) {
+  var tg = d.target, den = d.denominator;
+  var warnings = '';
+  if (den.missing) {
+    warnings += '<div class="notice warn">' + esc(t('dash_no_denominator')) + '</div>';
+  }
+  if (den.stale) {
+    warnings += '<div class="notice warn">' + esc(t('dash_denominator_stale')) +
+      ' (' + esc(den.as_of) + ', ' + esc(den.age_days) + ' ' + esc(t('den_days')) + ')</div>';
+  }
+  if (den.multiple_dates) {
+    warnings += '<div class="notice warn">' + esc(t('dash_denominator_many_dates')) + '</div>';
+  }
+
+  var pct = tg.pct;
+  var meter = '';
+  if (pct !== null) {
+    meter = '<div class="meter">' +
+      '<div class="meter-fill" style="width:' + barWidth(pct) + '%"></div>' +
+      '<div class="meter-target" style="left:' + barWidth(tg.target_pct) + '%">' +
+        '<span>' + esc(tg.target_pct) + '%</span></div>' +
+      '</div>';
+  }
+
+  return '<div class="subcard">' +
+    '<h3 style="margin-top:0">' + esc(t('dash_target_title')) + '</h3>' +
+    warnings +
+    '<div class="hero">' +
+      '<div class="hero-num' + (pct !== null && !tg.meets_target ? ' under' : '') + '">' +
+        esc(pct === null ? '–' : pct + '%') + '</div>' +
+      '<div class="hero-sub">' + esc(human(tg.trained)) + ' ' +
+        esc(t('dash_trained')).toLowerCase() + ' / ' +
+        esc(human(tg.denominator)) + ' ' + esc(t('dash_of_staff')) + '</div>' +
+      meter +
+    '</div>' +
+    '<div class="kv">' +
+      kv(t('dash_target_line'), esc(tg.target_pct) + '%') +
+      kv(t('dash_shortfall'), tg.shortfall === null ? '–' : esc(human(tg.shortfall))) +
+      kv(t('dash_status'),
+        '<span class="pill ' + (tg.meets_target ? 'ok' : 'warn') + '">' +
+        esc(tg.meets_target ? t('dash_met') : t('dash_not_met')) + '</span>') +
+    '</div>' +
+    // The definition sits WITH the number, every time, because the number
+    // means something different under each of the three.
+    '<div class="notice">' +
+      '<strong>' + esc(t('dash_definition')) + ':</strong> ' +
+      esc(labelFor('target_definition', tg.definition)) +
+      '<div class="muted small" style="margin-top:4px">' +
+        esc(t('dash_definition_note')) + '</div>' +
+    '</div>' +
+  '</div>';
+}
+
+/* ---------- 2. coverage by department and by cadre --------------------- */
+
+function coverageBlock(titleKey, rows) {
+  if (!rows.length) {
+    return '<div class="subcard"><h3 style="margin-top:0">' + esc(t(titleKey)) + '</h3>' +
+      '<p class="muted">' + esc(t('dash_nobody_here')) + '</p></div>';
+  }
+  var target = APP.dash.data.target.target_pct;
+
+  var inner;
+  if (APP.dash.table) {
+    inner = '<table class="vtable"><thead><tr>' +
+      '<th>' + esc(t('den_department')) + '</th>' +
+      '<th class="num">' + esc(t('dash_trained')) + '</th>' +
+      '<th class="num">' + esc(t('den_headcount')) + '</th>' +
+      '<th class="num">%</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td>' + esc(r.name) + '</td>' +
+          '<td class="num">' + esc(r.trained) + '</td>' +
+          '<td class="num">' + esc(r.headcount || '–') + '</td>' +
+          '<td class="num">' + esc(r.pct === null ? '–' : r.pct + '%') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  } else {
+    inner = '<div class="mlist">' + rows.map(function (r) {
+      var note = r.no_headcount ? t('dash_no_headcount')
+               : r.over_headcount ? t('dash_over_headcount')
+               : r.no_trainees ? t('dash_no_trainees') : '';
+      // An orange bar is not "a different series": it marks a row whose
+      // percentage cannot be believed, and it always carries the words too.
+      var flag = (r.no_headcount || r.over_headcount) ? ' flag' : '';
+      var bar = '<div class="mbar">' +
+        '<div class="mfill' + flag + '" style="width:' +
+          barWidth(r.pct === null ? 100 : r.pct) + '%"></div>' +
+        (r.pct === null ? '' :
+          '<div class="mtarget" style="left:' + barWidth(target) + '%"></div>') +
+        '</div>';
+      return '<div class="mrow">' +
+        '<div class="mname">' + esc(r.name) + '</div>' + bar +
+        '<div class="mfig"><strong>' +
+          esc(r.pct === null ? '–' : r.pct + '%') + '</strong> · ' +
+          esc(r.trained) + ' / ' + esc(r.headcount || '?') +
+          (note ? ' · <span class="muted">' + esc(note) + '</span>' : '') +
+        '</div>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  return '<div class="subcard">' +
+    '<h3 style="margin-top:0">' + esc(t(titleKey)) + '</h3>' +
+    '<p class="muted small">' + esc(t('dash_coverage_note')) + '</p>' +
+    inner + '</div>';
+}
+
+function dashCoverageHtml(d) {
+  return coverageBlock('dash_by_department', d.by_department) +
+         coverageBlock('dash_by_cadre', d.by_cadre);
+}
+
+/* ---------- 3. the funnel ---------------------------------------------- */
+
+function dashFunnelHtml(d) {
+  var f = d.funnel;
+  var base = f.registered || 0;
+  var inner;
+
+  if (APP.dash.table) {
+    inner = '<table class="vtable"><thead><tr><th>&nbsp;</th>' +
+      '<th class="num">' + esc(t('tbl_total')) + '</th>' +
+      '<th class="num">%</th></tr></thead><tbody>' +
+      f.stages.map(function (st) {
+        return '<tr><td>' + esc(t(st.key)) + '</td>' +
+          '<td class="num">' + esc(st.count) + '</td>' +
+          '<td class="num">' + esc(st.pct_of_registered === null ? '–'
+            : st.pct_of_registered + '%') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  } else {
+    inner = '<div class="mlist funnel">' + f.stages.map(function (st) {
+      var w = base > 0 ? (st.count / base) * 100 : 0;
+      return '<div class="mrow">' +
+        '<div class="mname">' + esc(t(st.key)) + '</div>' +
+        '<div class="mbar"><div class="mfill" style="width:' + barWidth(w) + '%"></div></div>' +
+        '<div class="mfig"><strong>' + esc(st.count) + '</strong>' +
+          (st.pct_of_registered === null ? '' :
+            ' · ' + esc(st.pct_of_registered) + '%') + '</div>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  return '<div class="subcard">' +
+    '<h3 style="margin-top:0">' + esc(t('dash_funnel')) + '</h3>' +
+    '<p class="muted small">' + esc(t('dash_funnel_note')) + '</p>' +
+    inner + '</div>';
+}
+
+/* ---------- 4. pre to post, as a dumbbell ------------------------------ */
+
+function dumbbellRow(m) {
+  var max = Number(m.max) || 100;
+  var a = (Number(m.pre) / max) * 100;
+  var b = (Number(m.post) / max) * 100;
+  var lo = Math.min(a, b), hi = Math.max(a, b);
+  var change = m.change;
+  var dir = change === null ? '' : (change > 0 ? 'up' : (change < 0 ? 'down' : ''));
+  var sign = change !== null && change > 0 ? '+' : '';
+
+  return '<div class="db-row">' +
+    '<div class="db-name">' + esc(t(m.label)) +
+      ' <span class="muted small">(n=' + esc(m.n) + ')</span></div>' +
+    '<div class="db-track">' +
+      '<div class="db-line" style="left:' + barWidth(lo) + '%;width:' +
+        barWidth(hi - lo) + '%"></div>' +
+      '<div class="db-dot pre" style="left:' + barWidth(a) + '%" title="' +
+        esc(t('dash_pre') + ' ' + m.pre) + '"></div>' +
+      '<div class="db-dot post" style="left:' + barWidth(b) + '%" title="' +
+        esc(t('dash_post') + ' ' + m.post) + '"></div>' +
+    '</div>' +
+    '<div class="db-fig">' +
+      esc(t('dash_pre')) + ' <strong>' + esc(m.pre) + '</strong> → ' +
+      esc(t('dash_post')) + ' <strong>' + esc(m.post) + '</strong>' +
+      (change === null ? '' : ' · <span class="' + dir + '">' + esc(sign + change) + '</span>') +
+      ' · ' + esc(t('dash_improved')) + ' ' + esc(m.improved) +
+      ' / ' + esc(t('dash_worsened')) + ' ' + esc(m.worsened) +
+    '</div>' +
+  '</div>';
+}
+
+function dumbbellBlock(measures, axisMax, scaleText) {
+  if (!measures.length) { return ''; }
+  return '<p class="muted small" style="margin:8px 0 0">' + esc(scaleText) + '</p>' +
+    measures.map(dumbbellRow).join('') +
+    '<div class="db-axis"><span>0</span><span>' + esc(axisMax) + '</span></div>';
+}
+
+function dashGainHtml(d) {
+  var legend = '<div class="legend">' +
+    '<span><i style="background:var(--viz-pre)"></i>' + esc(t('dash_pre')) + '</span>' +
+    '<span><i style="background:var(--viz-post)"></i>' + esc(t('dash_post')) + '</span>' +
     '</div>';
+
+  var blocks = d.gains.map(function (g) {
+    var head = '<h4 style="margin:14px 0 2px">' + esc(labelFor('workshop', g.workshop)) + '</h4>' +
+      '<div class="mfig">' + esc(t('dash_paired')) + ' <strong>' + esc(g.paired) +
+        '</strong> · ' + esc(t('dash_pre_only')) + ' ' + esc(g.pre_only) +
+        ' · ' + esc(t('dash_post_only')) + ' ' + esc(g.post_only) + '</div>';
+
+    if (!g.paired) {
+      return head + '<p class="muted">' + esc(t('dash_no_pairs')) + '</p>';
+    }
+    var warn = g.too_few
+      ? '<div class="notice warn">' + esc(t('dash_too_few')) + '</div>' : '';
+
+    if (APP.dash.table) {
+      return head + warn + '<table class="vtable"><thead><tr><th>&nbsp;</th>' +
+        '<th class="num">n</th>' +
+        '<th class="num">' + esc(t('dash_pre')) + '</th>' +
+        '<th class="num">' + esc(t('dash_post')) + '</th>' +
+        '<th class="num">' + esc(t('dash_change')) + '</th>' +
+        '<th class="num">' + esc(t('dash_improved')) + '</th>' +
+        '<th class="num">' + esc(t('dash_worsened')) + '</th>' +
+        '</tr></thead><tbody>' + g.measures.map(function (m) {
+          return '<tr><td>' + esc(t(m.label)) + '</td>' +
+            '<td class="num">' + esc(m.n) + '</td>' +
+            '<td class="num">' + esc(m.pre === null ? '–' : m.pre) + '</td>' +
+            '<td class="num">' + esc(m.post === null ? '–' : m.post) + '</td>' +
+            '<td class="num">' + esc(m.change === null ? '–' : m.change) + '</td>' +
+            '<td class="num">' + esc(m.improved) + '</td>' +
+            '<td class="num">' + esc(m.worsened) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }
+
+    // Knowledge is a percentage and the other three are means on the Likert
+    // scale. They are drawn as two blocks with their own axes: putting a
+    // percentage and a 1-5 mean on one axis would say nothing true.
+    var pctOnes = g.measures.filter(function (m) { return m.scale === 'pct' && m.n; });
+    var likertOnes = g.measures.filter(function (m) { return m.scale === 'likert' && m.n; });
+    var likertMax = likertOnes.length ? likertOnes[0].max : 5;
+    return head + warn +
+      dumbbellBlock(pctOnes, 100, t('dash_scale_pct')) +
+      dumbbellBlock(likertOnes, likertMax,
+        t('dash_scale_likert').replace('%MAX%', likertMax));
   }).join('');
-  var clean = (d.checks || []).every(function (c) { return (c.items || []).length === 0; });
-  return '<p class="hint">' + esc(t('admin_quality_intro')) + '</p>' +
-    '<p class="muted small">' + esc(t('tbl_total')) + ': ' +
-      esc(d.participants_total) + '</p>' +
-    (clean ? '<div class="notice privacy">' + esc(t('dq_all_clear')) + '</div>' : '') +
-    blocks +
+
+  return '<div class="subcard">' +
+    '<h3 style="margin-top:0">' + esc(t('dash_gain')) + '</h3>' +
+    '<p class="muted small">' + esc(t('dash_gain_note')) + '</p>' +
+    (APP.dash.table ? '' : legend) + blocks + '</div>';
+}
+
+/* ---------- 5. plain counts -------------------------------------------- */
+
+function dashActivityHtml(d) {
+  var a = d.activity;
+  return '<div class="subcard">' +
+    '<h3 style="margin-top:0">' + esc(t('dash_activity')) + '</h3>' +
+    '<div class="kv">' +
+      kv(t('dash_participants'), esc(human(a.participants))) +
+      kv(t('dash_sessions_held'), esc(a.sessions_held) + ' / ' + esc(a.sessions_total)) +
+      kv(t('dash_attendance_rows'), esc(human(a.attendance_rows))) +
+      kv(t('dash_research_consent'), esc(human(a.research_consent))) +
+      kv(t('dash_withdrawn'), esc(a.withdrawn)) +
+    '</div></div>';
+}
+
+/* ==========================================================================
+   STAGE 5: THE HR HEADCOUNT
+   ========================================================================== */
+
+function denominatorHtml(d) {
+  var rows = d.rows.map(function (r) {
+    return '<tr><td>' + esc(r.department) + '</td><td>' + esc(r.cadre) + '</td>' +
+      '<td class="num">' + esc(r.headcount) + '</td>' +
+      '<td>' + esc(r.as_of_date) + '</td>' +
+      '<td>' + esc(r.uploaded_by || '–') + '</td></tr>';
+  }).join('');
+
+  var flags = '';
+  if (!d.rows.length) {
+    flags += '<div class="notice warn">' + esc(t('den_empty')) + '</div>';
+  }
+  if (d.stale) {
+    flags += '<div class="notice warn">' + esc(t('dash_denominator_stale')) + '</div>';
+  }
+  if (d.as_of_dates.length > 1) {
+    flags += '<div class="notice warn">' + esc(t('dash_denominator_many_dates')) +
+      ' (' + esc(d.as_of_dates.join(', ')) + ')</div>';
+  }
+
+  return '<h3 style="margin-top:0">' + esc(t('den_title')) + '</h3>' +
+    flags +
+    '<div class="kv">' +
+      kv(t('den_total'), '<strong>' + esc(human(d.total)) + '</strong>') +
+      kv(t('den_as_of'), esc(d.as_of || '–')) +
+      kv(t('den_age'), d.age_days === null ? '–'
+        : esc(d.age_days) + ' ' + esc(t('den_days'))) +
+      kv(t('den_rows'), esc(d.rows.length)) +
+      kv(t('den_unstamped'), esc(d.unstamped)) +
+    '</div>' +
+    '<div class="notice">' + esc(t('den_how')) + '</div>' +
+    (rows ? '<table class="vtable"><thead><tr>' +
+      '<th>' + esc(t('den_department')) + '</th>' +
+      '<th>' + esc(t('den_cadre')) + '</th>' +
+      '<th class="num">' + esc(t('den_headcount')) + '</th>' +
+      '<th>' + esc(t('den_as_of')) + '</th>' +
+      '<th>' + esc(t('den_uploaded_by')) + '</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table>' : '') +
+    '<button type="button" class="btn ghost" data-act="reload-admin">' +
+      esc(t('btn_refresh')) + '</button>';
+}
+
+/* ==========================================================================
+   STAGE 5: THE DATA QUALITY PANEL
+
+   A check with nothing to report is shown as a green count, not hidden: an
+   Admin needs to see that the check ran. A check WITH something to report
+   carries the records at fault and one line saying what to do about it,
+   because a list of broken record ids with no instruction is not a panel,
+   it is a complaint.
+   ========================================================================== */
+
+function qualityHtml(d) {
+  var tot = d.totals;
+
+  // The three counts are counts of FINDINGS; "checks clean" counts CHECKS.
+  // Each count therefore says how many checks its findings came from, so the
+  // reader is never left comparing 18 against 33 as if they were the same unit.
+  function dqCount(n, nChecks, cls) {
+    return '<span class="pill ' + cls + '">' + esc(n) + '</span>' +
+      (n ? ' <span class="muted small">' +
+        esc(t('dq_in_checks').replace('%N%', nChecks)) + '</span>' : '');
+  }
+
+  var head = '<div class="kv">' +
+    kv(t('dq_critical'),
+       dqCount(tot.critical, tot.critical_checks, tot.critical ? 'bad' : 'ok')) +
+    kv(t('dq_warning'),
+       dqCount(tot.warning, tot.warning_checks, tot.warning ? 'warn' : 'ok')) +
+    kv(t('dq_info'), dqCount(tot.info, tot.info_checks, '')) +
+    kv(t('dq_checks_clean'), esc(tot.clean) + ' / ' + esc(tot.checks)) +
+  '</div>';
+
+  var allClean = tot.critical === 0 && tot.warning === 0 && tot.info === 0;
+
+  var groups = d.groups.map(function (g) {
+    var checks = g.checks.map(function (c) {
+      if (!c.count) {
+        return '<div style="margin:6px 0"><span class="pill ok">0</span> ' +
+          esc(t(c.key)) + '</div>';
+      }
+      // Severity is never carried by colour alone: the word is printed too.
+      return '<div class="dq-check ' + esc(c.severity) + '">' +
+        '<h4><span class="pill ' + (c.severity === 'critical' ? 'bad'
+          : (c.severity === 'warning' ? 'warn' : '')) + '">' +
+          esc(t('dq_' + c.severity)) + ' · ' + esc(c.count) + '</span> ' +
+          esc(t(c.key)) + '</h4>' +
+        '<ul class="dq-items">' +
+          c.items.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') +
+          (c.truncated ? '<li class="muted">' +
+            esc(t('dq_and_more').replace('%N%', c.count - c.items.length)) +
+            '</li>' : '') +
+        '</ul>' +
+        '<p class="dq-fix"><strong>' + esc(t('dq_what_to_do')) + ':</strong> ' +
+          esc(t(c.key + '_fix')) + '</p>' +
+      '</div>';
+    }).join('');
+    return '<div class="dq-group"><h3>' + esc(t(g.key)) + '</h3>' + checks + '</div>';
+  }).join('');
+
+  return '<h3 style="margin-top:0">' + esc(t('dq_title')) + '</h3>' +
+    '<p class="muted small">' + esc(t('dq_intro')) + '</p>' +
+    head +
+    (allClean ? '<div class="notice privacy">' + esc(t('dq_everything_clean')) + '</div>' : '') +
+    groups +
+    '<p class="muted small" style="margin-top:12px">' + esc(t('dash_generated')) +
+      ': ' + esc(d.generated_at) + '</p>' +
     '<button type="button" class="btn ghost" data-act="reload-admin">' +
       esc(t('btn_refresh')) + '</button>';
 }
@@ -2467,6 +2891,13 @@ document.addEventListener('click', function (ev) {
       if (act === 'submit-profile')  { submitProfile(); return; }
       if (act === 'save-role')       { saveRole(); return; }
       if (act === 'reload-admin')    { loadAdminTab(); return; }
+      // The chart/table toggle redraws from data already in hand: no second
+      // trip to the server, so it is instant and costs no quota.
+      if (act === 'dash-table') {
+        APP.dash.table = !APP.dash.table;
+        renderDashboard();
+        return;
+      }
       if (act === 'reload-boot')     { reloadBootstrap(); return; }
       if (act === 'runsetup')        { runSetupFromApp(); return; }
       if (act === 'refreshval')      { refreshValidationFromApp(); return; }

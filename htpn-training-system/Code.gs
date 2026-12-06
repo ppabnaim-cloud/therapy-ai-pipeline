@@ -405,9 +405,26 @@ function apiAdminSystemStatus() {
   });
 }
 
+/* ---------- Stage 5: the dashboard and the data quality panel ------------ */
+
+/** Every figure the management dashboard shows, in one call. Admin only. */
+function apiAdminDashboard() {
+  return apiCall_('apiAdminDashboard', function (ctx) {
+    return ok_(dashboard_(ctx));
+  });
+}
+
+/** The HR headcount sheet, with its age and its problems. Admin only. */
+function apiAdminDenominator() {
+  return apiCall_('apiAdminDenominator', function (ctx) {
+    return ok_(denominatorView_(ctx));
+  });
+}
+
+/** Every data quality check. Admin only, and the look is audited. */
 function apiAdminDataQuality() {
   return apiCall_('apiAdminDataQuality', function (ctx) {
-    return ok_(adminDataQuality_(ctx));
+    return ok_(dataQuality_(ctx));
   });
 }
 
@@ -453,6 +470,8 @@ function onOpen() {
           .addSeparator()
           .addItem('Add the starter question bank (drafts)', 'seedStarterItems')
       )
+      .addSeparator()
+      .addItem('Stamp this month\'s HR headcount', 'stampDenominatorUpload')
       .addSeparator()
       .addSubMenu(
         SpreadsheetApp.getUi().createMenu('90-day follow-up')

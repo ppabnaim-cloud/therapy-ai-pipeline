@@ -5,8 +5,8 @@
  *
  * Stage 1 gives Admins four things: roles, the participant list (the only
  * screen where names and emails appear), the audit log, and a system status
- * panel with the repair buttons. The full management dashboard arrives in
- * Stage 5; the Stage 1 data quality checks here are the start of it.
+ * panel with the repair buttons. The Stage 5 management dashboard lives in
+ * Dashboard.gs, and the data quality checks in DataQuality.gs.
  * ============================================================================
  */
 
@@ -89,52 +89,12 @@ function adminParticipants_(ctx, limit) {
   return { total: objs.length, rows: rows };
 }
 
-/**
- * Stage 1 data quality checks. Each check returns a short list of offending
- * records so an Admin can fix them before the next class.
- * Stage 5 adds: PRE without POST, sessions with no attendance, outputs
- * missing a baseline.
+/*
+ * The Stage 1 data quality checks lived here. Stage 5 replaced them with the
+ * full panel in DataQuality.gs, which keeps every one of them and adds the
+ * denominator, attendance, test, Stage 4 and privacy checks. Nothing was
+ * dropped; see `dqParticipants_()` for the original five.
  */
-function adminDataQuality_(ctx) {
-  requireAdmin_(ctx);
-  var objs = readTable_(SHEET.PARTICIPANTS).objects;
-  var knownDepts = listValues_('department');
-
-  var seen = {};
-  var duplicates = [];
-  var noTrainingConsent = [];
-  var noDepartment = [];
-  var cadreOtherBlank = [];
-  var unknownDepartment = [];
-
-  objs.forEach(function (p) {
-    var email = String(p.email).toLowerCase().trim();
-    var code = str_(p.participant_code);
-    if (email) {
-      if (seen[email]) { duplicates.push(code + ' / ' + email + ' (also ' + seen[email] + ')'); }
-      else { seen[email] = code; }
-    }
-    if (str_(p.consent_training) !== 'Yes') { noTrainingConsent.push(code); }
-    if (!str_(p.department)) { noDepartment.push(code); }
-    else if (knownDepts.indexOf(str_(p.department)) === -1) {
-      unknownDepartment.push(code + ' / ' + str_(p.department));
-    }
-    if (str_(p.cadre) === 'Other (specify)' && !str_(p.cadre_other)) {
-      cadreOtherBlank.push(code);
-    }
-  });
-
-  return {
-    participants_total: objs.length,
-    checks: [
-      { key: 'dq_duplicate_emails',        items: duplicates },
-      { key: 'dq_missing_training_consent', items: noTrainingConsent },
-      { key: 'dq_missing_department',       items: noDepartment },
-      { key: 'dq_unknown_department',       items: unknownDepartment },
-      { key: 'dq_cadre_other_blank',        items: cadreOtherBlank }
-    ]
-  };
-}
 
 /** Re-applies the Sheet dropdowns after Lists has been edited. Admin only. */
 function adminRefreshValidation_(ctx) {
